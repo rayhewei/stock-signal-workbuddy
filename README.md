@@ -1,0 +1,200 @@
+# Trend monitor — bullish / bearish alerts via Slack
+
+Daily GitHub Actions job that watches the five symbols whose frozen strategies
+qualified on the out-of-sample test, and posts a Slack message the moment a
+bullish or bearish trend **starts** or **ends**.
+
+---
+
+## ⚠️ Read this before you rely on it
+
+The five symbols below qualified *mechanically* on the untouched OOS test (100%,
+1 completed segment each), but the batch-wide audit showed that **5 qualifying
+symbols were observed where 4.95 were expected from coin-flipping alone** — a
+ratio of 1.01. Each of these strategies makes **one** directional call over a very
+long window; its exact null probability is 0.50.
+
+So treat this monitor as **a state tracker for a specific frozen rule**, not as a
+validated trading signal. It will faithfully tell you "this rule just flipped
+bearish" — it will not tell you the market is about to fall. Every message carries
+the model id so you always know which rule spoke.
+
+---
+
+## What is monitored
+
+| symbol | frozen strategy | family | config SHA-256 (first 16) |
+|---|---|---|---|
+| ACI | `E3_drawdown\|u0.15\|e0.0` | statistical | `e1fddf71e2f6d0c3` |
+| ADBE | `gate_ratio\|n200\|d0\|b0.02` | structural | `cf86f0dde1be7bd7` |
+| ADI | `gate_sma\|n50\|d10\|b0.05` | structural | `f9c44417aed1eee6` |
+| AI | `E3_drawdown\|u0.25\|e0.0` | statistical | `7b3d8fdd3589e98c` |
+| ASTS | `E3_drawdown\|u0.25\|e0.0` | statistical | `b601ff17877275b8` |
+
+Full hashes are in `strategy.py` and originate from `reports/batch_freeze.json`.
+
+These definitions are **frozen**. `strategy.py` is a verified byte-for-byte
+behavioural copy of the research code: over 5 years × 5 symbols (1254 bars each)
+it reproduces the research state path with **0 differing bars**. Do not edit it —
+changing it invalidates the out-of-sample result that was measured against it.
+
+---
+
+## How it decides
+
+The strategy emits `state[t] ∈ {+1 BULLISH, -1 BEARISH, 0 NEUTRAL}`, computed
+only from bars up to `t`.
+
+```
+prev != +1 and cur == +1   ->  BULLISH START on bar t
+prev == +1 and cur != +1   ->  BULLISH END   on bar t
+prev != -1 and cur == -1   ->  BEARISH START on bar t
+prev == -1 and cur != -1   ->  BEARISH END   on bar t
+```
+
+Entry price = close of the start bar, exit price = close of the end bar. Both are
+only knowable after that bar's close — hence the post-close schedule.
+
+**The whole state path is recomputed from 5 years of history on every run.** The
+job never trusts a stored position, so a missed run, a replaced runner or a fresh
+clone still recovers the exact start date and entry price of any open trend. The
+only persisted thing is the per-symbol watermark in `state/state.json`.
+
+---
+
+## Message format
+
+Trend start:
+
+```
+🔺 ACI — BULLISH trend STARTED
+• Symbol: ACI
+• Direction: BULLISH
+• Start date: 2025-07-01
+• Entry price (close): 21.64
+• Model: `E3_drawdown|u0.15|e0.0`
+```
+
+Trend end:
+
+```
+🔻 ASTS — BULLISH trend ENDED
+• Symbol: ASTS
+• Direction: BULLISH
+• Start date: 2025-06-13  →  End date: 2025-11-20
+• Entry 38.37 → Exit 50.70
+• Move over the trend: +32.13% (SUCCESS)
+• Bars held: 111
+• Model: `E3_drawdown|u0.25|e0.0`
+```
+
+`🔺` = bullish, `🔻` = bearish. The label is `SUCCESS` (≥15% with the trend),
+`FAILURE` (≥15% against it) or `PARTIAL` (anything else).
+
+---
+
+## Setup (about 10 minutes)
+
+### 1. Slack incoming webhook
+
+1. In Slack, create (or pick) an app: **api.slack.com → Your Apps → Create New App → From scratch**.
+2. **Incoming Webhooks → activate → Add New Webhook to Workspace** → choose the channel.
+3. Copy the URL — it looks like `https://hooks.slack.com/services/T000/B000/XXXX`.
+
+Test it locally:
+
+```bash
+curl -X POST -H 'Content-type: application/json' \
+  --data '{"text":"trend-monitor test"}' \
+  "$SLACK_WEBHOOK_URL"
+```
+
+### 2. Create the GitHub repo and push
+
+```bash
+cd trend-monitor
+git init -b main
+git add .
+git commit -m "initial commit"
+
+# with the GitHub CLI
+gh repo create trend-monitor --private --source=. --push
+
+# ...or manually: create an empty repo on github.com, then
+git remote add origin https://github.com/<you>/trend-monitor.git
+git push -u origin main
+```
+
+### 3. Add the secret
+
+**Settings → Secrets and variables → Actions → New repository secret**
+
+- Name: `SLACK_WEBHOOK_URL`
+- Value: the webhook URL from step 1
+
+### 4. Verify
+
+**Actions → trend-monitor → Run workflow** with `dry_run = true`. The log prints
+every message it *would* have posted. Then run it again with `dry_run` unchecked
+and a `backfill` of e.g. `400` to replay recent transitions into your channel.
+
+> The very first scheduled run posts **nothing** — it only initialises the
+> watermark. This is deliberate: otherwise a fresh repo would dump five years of
+> history into your channel at once. Use `--backfill N` (or the workflow input) if
+> you actually want that.
+
+---
+
+## Schedule
+
+`0 23 * * 1-5` — 23:00 UTC every weekday.
+
+GitHub cron is UTC and ignores DST, so a single fixed UTC time is not enough on
+its own. 23:00 UTC is **19:00 New York in summer** and **18:00 New York in
+winter**, i.e. always at least two hours after the 16:00 ET close. On market
+holidays the job runs, finds no new bar, and posts nothing.
+
+---
+
+## Running locally
+
+```bash
+pip install -r requirements.txt
+
+export SLACK_WEBHOOK_URL='https://hooks.slack.com/services/...'
+
+python monitor.py --status           # current state of each symbol, no posting
+python monitor.py --dry-run          # preview what today's run would post
+python monitor.py --backfill 400     # replay transitions in the last 400 bars
+python monitor.py --symbols ACI ADI  # subset
+python monitor.py                    # the real run (uses the watermark)
+```
+
+---
+
+## Files
+
+| file | role |
+|---|---|
+| `monitor.py` | fetch → rebuild state → detect transitions → post → advance watermark |
+| `strategy.py` | **frozen** strategy definitions; verified identical to the research code |
+| `state/state.json` | per-symbol watermark, committed back by the workflow |
+| `.github/workflows/trend-monitor.yml` | the schedule and the commit-back step |
+| `requirements.txt` | numpy + pandas only — no ML stack needed to run this |
+
+---
+
+## Operational notes
+
+- **Missed runs are safe.** Because the path is recomputed, a gap produces the same
+  transitions on the next run, just later.
+- **Failed fetches do not lose events.** The watermark is per symbol, and a symbol
+  whose fetch failed keeps its old watermark, so its transition is picked up next run.
+- **Branch protection.** The commit-back step pushes with `GITHUB_TOKEN`. If your
+  default branch is protected, either allow the `github-actions[bot]` to push or
+  drop the commit step and persist the watermark elsewhere (Actions cache, S3, etc.).
+- **Late or revised bars.** Yahoo occasionally restates a day. Since the state path
+  is recomputed from the full history, a restatement can change an already-reported
+  transition. The watermark prevents re-posting it.
+- **Adding a symbol.** Add its frozen config to `strategy.py`. Do not change an
+  existing one.

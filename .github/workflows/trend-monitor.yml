@@ -1,0 +1,71 @@
+name: trend-monitor
+
+# Runs every weekday after the US cash-equity close.
+# GitHub cron is UTC and does not follow DST. 23:00 UTC is
+#   19:00 New York in summer (EDT, close was 16:00) and
+#   18:00 New York in winter (EST, close was 16:00),
+# so it is always at least two hours after the close, year round.
+on:
+  schedule:
+    - cron: '0 23 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      backfill:
+        description: 'Report transitions inside the last N bars instead of using the watermark'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Print messages without posting to Slack'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: trend-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write          # needed to commit the watermark back
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run monitor
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ -n "${{ github.event.inputs.backfill }}" ]; then
+            ARGS+=(--backfill "${{ github.event.inputs.backfill }}")
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          python monitor.py "${ARGS[@]}"
+
+      - name: Commit watermark
+        if: github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state/state.json
+          if git diff --staged --quiet; then
+            echo "watermark unchanged — nothing to commit"
+          else
+            git commit -m "chore: advance trend-monitor watermark"
+            git push
+          fi
