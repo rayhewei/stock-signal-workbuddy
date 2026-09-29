@@ -128,30 +128,40 @@ curl -X POST -H 'Content-type: application/json' \
   "$SLACK_WEBHOOK_URL"
 ```
 
-### 2. Create the GitHub repo and push
+### 2. Create the GitHub repo and push — one command
 
-The local repo is **already initialised and committed** (`main`, one commit), so
-skip the `git init` / `git add` part — you only need a remote:
+The local repo is **already initialised and committed** (`main`, 2 commits). From
+the workspace root, with a PAT in hand:
+
+```powershell
+cd D:\Software\WorkBuddy\Stock
+.\deploy_monitor.ps1 -Token <PAT> -SlackUrl <webhook> -User rayhewei
+```
+
+That single command creates the private repo, writes the secret, pushes `main`,
+and fires a dry-run. The token travels in an `http.extraheader`, so it is never
+written into `.git/config`. Omit `-SlackUrl` to set the secret later by hand.
+
+Required PAT scopes: **repo** (contents RW); add **Actions RW** and **Secrets RW**
+if you pass `-SlackUrl` or want the script to trigger the run.
+
+<details><summary>Manual equivalent</summary>
 
 ```bash
 cd trend-monitor
-
-# with the GitHub CLI
-gh repo create trend-monitor --private --source=. --push
-
-# ...or manually: create an empty repo on github.com, then
-git remote add origin https://github.com/<you>/trend-monitor.git
+git remote add origin https://github.com/rayhewei/trend-monitor.git
 git push -u origin main
 ```
 
-If you want the commit attributed to you rather than to `trend-monitor
-<monitor@local>`, amend it before pushing:
+To attribute the commits to yourself instead of `trend-monitor <monitor@local>`:
 
 ```bash
 git config user.name  "<your name>"
 git config user.email "<your email>"
 git commit --amend --reset-author --no-edit
 ```
+
+</details>
 
 ### 3. Add the secret
 
