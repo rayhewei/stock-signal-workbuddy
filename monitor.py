@@ -34,6 +34,22 @@ TRANSITION SEMANTICS
 Entry price = close of the start bar, exit price = close of the end bar. Both are
 known only after that bar's close, which is why the job runs after the close.
 
+DELIVERY — SLACK DIRECT MESSAGE
+-------------------------------
+Messages go to a user as a DM, not to a channel. An incoming webhook cannot do
+this: webhooks are bound to one channel at creation time. So this uses a bot
+token and the Web API instead:
+
+    users.lookupByEmail   email -> user id      (or set SLACK_USER to a U... id)
+    conversations.open    user id -> DM channel (idempotent, cached)
+    chat.postMessage      send
+
+Two secrets are therefore needed instead of one:
+    SLACK_BOT_TOKEN   xoxb-...   (bot token)
+    SLACK_USER        optional; a U.../W... id. Defaults to rayhewei@gmail.com,
+                      which is resolved by email and needs the users:read.email
+                      scope. Setting the id directly avoids needing that scope.
+
 USAGE
 -----
   python monitor.py                 # normal run
@@ -46,9 +62,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -60,8 +78,19 @@ import strategy  # noqa: E402
 
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "state", "state.json")
-WEBHOOK_ENV = "SLACK_WEBHOOK_URL"
+TOKEN_ENV = "SLACK_BOT_TOKEN"          # xoxb-...
+USER_ENV = "SLACK_USER"                # U.../W... id, or an email address
+DEFAULT_SLACK_USER = "rayhewei@gmail.com"
 MOVE_THRESHOLD = 0.15
+SLACK_API = "https://slack.com/api/"
+
+# errors that will not fix themselves — retrying them just wastes a run
+PERMANENT_ERRORS = {
+    "invalid_auth", "not_authed", "account_inactive", "token_revoked",
+    "no_permission", "missing_scope", "user_not_found", "channel_not_found",
+    "is_archived", "cannot_dm_bot", "cannot_dm_self", "user_disabled",
+    "invalid_email", "not_in_channel", "ekm_access_denied",
+}
 
 HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -209,26 +238,105 @@ def render(sym: str, e: dict) -> dict:
     return {"text": f"{head}\n{body}\n{model}"}
 
 
-def post(webhook: str, payload: dict, attempts: int = 3) -> bool:
-    data = json.dumps(payload).encode("utf-8")
-    for k in range(attempts):
-        req = urllib.request.Request(webhook, data=data,
-                                     headers={"Content-Type": "application/json"})
+class SlackError(Exception):
+    """A permanent failure: the run should stop and the watermark stay put."""
+    def __init__(self, method: str, err: str):
+        super().__init__(f"{method}: {err}")
+        self.method, self.err = method, err
+
+
+def slack_call(method: str, token: str, params: dict | None = None,
+               body: dict | None = None, timeout: int = 30):
+    """
+    One Slack Web API call.
+
+    Returns (ok, payload, error, permanent). Slack answers 200 even on failure and
+    puts the reason in {"ok": false, "error": "..."} — so the body, not the HTTP
+    status, decides. 429 carries a Retry-After header and is the one case worth
+    sleeping for.
+    """
+    headers = {"Authorization": f"Bearer {token}",
+               "User-Agent": "trend-monitor/1.0"}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        req = urllib.request.Request(SLACK_API + method, data=data,
+                                     headers=headers, method="POST")
+    else:
+        q = urllib.parse.urlencode(params or {})
+        req = urllib.request.Request(SLACK_API + method + ("?" + q if q else ""),
+                                     headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        if e.code == 429:
+            try:
+                time.sleep(min(float(e.headers.get("Retry-After", "2")), 30.0))
+            except (TypeError, ValueError):      # noqa: PERF203
+                time.sleep(2.0)
+            return False, None, "ratelimited", False
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                if 200 <= r.status < 300:
-                    return True
-                print(f"  slack status {r.status}")
-        except urllib.error.HTTPError as e:
-            print(f"  slack HTTPError {e.code}: "
-                  f"{e.read().decode('utf-8', 'replace')[:200]}")
-            if e.code in (400, 401, 403, 404, 410):   # permanent — do not retry
-                return False
-        except Exception as e:                        # noqa: BLE001
-            print(f"  slack error: {e}")
+            j = json.loads(raw)
+        except json.JSONDecodeError:
+            return False, None, f"http{e.code}: {raw[:200]}", True
+    except Exception as e:                        # noqa: BLE001
+        return False, None, f"network: {e}", False
+
+    if j.get("ok"):
+        return True, j, None, True
+    err = str(j.get("error", "unknown_error"))
+    return False, None, err, err in PERMANENT_ERRORS
+
+
+def resolve_user(token: str, ref: str, cache: dict) -> str:
+    """User id from a U.../W... id or an email address. Cached in state.json."""
+    if cache.get("user_id"):
+        return cache["user_id"]
+    ref = (ref or DEFAULT_SLACK_USER).strip()
+    if re.fullmatch(r"[UW][A-Z0-9]{8,}", ref):
+        uid = ref
+    else:
+        ok, j, err, perm = slack_call("users.lookupByEmail", token,
+                                      params={"email": ref})
+        if not ok:
+            raise SlackError("users.lookupByEmail", err) if perm else \
+                RuntimeError(f"users.lookupByEmail: {err}")
+        uid = j["user"]["id"]
+    cache["user_id"] = uid
+    return uid
+
+
+def open_dm(token: str, uid: str, cache: dict) -> str:
+    """DM channel id for a user. conversations.open is idempotent; result cached."""
+    if cache.get("dm_channel"):
+        return cache["dm_channel"]
+    ok, j, err, perm = slack_call("conversations.open", token,
+                                  body={"users": uid})
+    if not ok:
+        raise SlackError("conversations.open", err) if perm else \
+            RuntimeError(f"conversations.open: {err}")
+    ch = j["channel"]["id"]
+    cache["dm_channel"] = ch
+    return ch
+
+
+def post_dm(token: str, channel: str, text: str, attempts: int = 3) -> tuple[bool, str | None]:
+    """Send one message to an already-open DM channel."""
+    last = None
+    for k in range(attempts):
+        ok, _j, err, perm = slack_call("chat.postMessage", token,
+                                       body={"channel": channel, "text": text,
+                                             "mrkdwn": True})
+        if ok:
+            return True, None
+        last = err
+        if perm:
+            return False, err
         if k + 1 < attempts:
             time.sleep(2.0 * (k + 1))
-    return False
+    return False, last
 
 
 # ---------------------------------------------------------------------------
@@ -243,7 +351,8 @@ def main():
 
     syms = a.symbols or strategy.SYMBOLS
     st = load_state()
-    webhook = os.environ.get(WEBHOOK_ENV, "").strip()
+    token = os.environ.get(TOKEN_ENV, "").strip()
+    user_ref = (os.environ.get(USER_ENV, "").strip() or DEFAULT_SLACK_USER)
 
     if a.status:
         for sym in syms:
@@ -266,13 +375,31 @@ def main():
                       f"({held} bars)  model={strategy.FROZEN[sym]['spec']}")
         return
 
-    if not webhook and not a.dry_run:
-        print(f"!! {WEBHOOK_ENV} is not set — nothing will be posted. "
+    if not token and not a.dry_run:
+        print(f"!! {TOKEN_ENV} is not set — nothing will be posted. "
               f"Use --dry-run to preview.", file=sys.stderr)
         return 2
 
     wm = st.get("last_date", {})
+    before_slack = json.dumps(st.get("slack", {}), sort_keys=True)
+    slack_cache = st.setdefault("slack", {})
     print("watermarks: " + (", ".join(f"{k}={wm.get(k)}" for k in syms) or "none"))
+
+    channel = None
+    if not a.dry_run:
+        try:
+            uid = resolve_user(token, user_ref, slack_cache)
+            channel = open_dm(token, uid, slack_cache)
+            print(f"slack: DM to {user_ref} -> user {uid}, channel {channel}")
+        except SlackError as e:
+            # permanent (bad token, missing scope) — fail the run loudly rather
+            # than silently dropping messages and advancing the watermark
+            print(f"!! slack setup failed permanently: {e}", file=sys.stderr)
+            return 1
+        except Exception as e:                        # noqa: BLE001
+            print(f"!! slack setup failed: {e}", file=sys.stderr)
+            return 1
+
     total = 0
     advanced = False
 
@@ -294,10 +421,12 @@ def main():
             print("  -> " + msg["text"].replace("\n", " | "))
             if a.dry_run:
                 continue
-            if post(webhook, msg):
+            ok, err = post_dm(token, channel, msg["text"])
+            if ok:
                 total += 1
             else:
                 all_ok = False      # keep the watermark so the run retries
+                print(f"  !! slack post failed: {err}")
             time.sleep(0.4)
         d = df["date"].iloc[-1]
         if wm.get(sym) != d:
@@ -309,10 +438,16 @@ def main():
                       f"{wm.get(sym)}, the transition will be retried next run")
 
     print(f"posted {total} message(s)")
-    if not a.dry_run and not a.backfill and advanced:
+    if not a.dry_run and not a.backfill:
         st["last_date"] = wm
-        save_state(st)
-        print(f"watermarks now: {json.dumps(wm, sort_keys=True)}")
+        # persist even when nothing was posted: a freshly resolved user id or DM
+        # channel should not have to be looked up again on every run
+        if (advanced or
+                json.dumps(st.get("slack", {}), sort_keys=True) != before_slack):
+            save_state(st)
+            print(f"watermarks now: {json.dumps(wm, sort_keys=True)}")
+        else:
+            print("nothing to commit — watermark and slack cache unchanged")
     return 0
 
 

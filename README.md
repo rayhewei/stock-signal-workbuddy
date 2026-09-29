@@ -1,8 +1,8 @@
 # Trend monitor — bullish / bearish alerts via Slack
 
 Daily GitHub Actions job that watches the five symbols whose frozen strategies
-qualified on the out-of-sample test, and posts a Slack message the moment a
-bullish or bearish trend **starts** or **ends**.
+qualified on the out-of-sample test, and sends you a **Slack direct message** the
+moment a bullish or bearish trend **starts** or **ends**.
 
 ---
 
@@ -114,19 +114,34 @@ Trend end:
 
 ## Setup (about 10 minutes)
 
-### 1. Slack incoming webhook
+### 1. Slack app + bot token
 
-1. In Slack, create (or pick) an app: **api.slack.com → Your Apps → Create New App → From scratch**.
-2. **Incoming Webhooks → activate → Add New Webhook to Workspace** → choose the channel.
-3. Copy the URL — it looks like `https://hooks.slack.com/services/T000/B000/XXXX`.
+Messages are sent **as a DM to you**, not to a channel. An incoming webhook
+cannot do this — a webhook is bound to one channel at creation time — so this
+uses a bot token and the Web API instead.
 
-Test it locally:
+1. **api.slack.com → Your Apps → Create New App → From scratch** → name it
+   `Trend Monitor`, pick your workspace.
+2. **OAuth & Permissions → Scopes → Bot Token Scopes**, add:
+   - `chat:write` — send messages
+   - `im:write` — open the DM conversation
+   - `users:read` and `users:read.email` — resolve `rayhewei@gmail.com` to a user id
+
+   If you would rather not grant the email scopes, put your Slack **member id**
+   (`U…`, from your Slack profile → ⋮ → Copy member ID) into the `SLACK_USER`
+   secret instead, and drop `users:read.email`.
+3. **OAuth & Permissions → Install to Workspace** → allow.
+4. Copy the **Bot User OAuth Token** — it starts with `xoxb-`.
+
+Test it locally before wiring it into GitHub:
 
 ```bash
-curl -X POST -H 'Content-type: application/json' \
-  --data '{"text":"trend-monitor test"}' \
-  "$SLACK_WEBHOOK_URL"
+export SLACK_BOT_TOKEN='xoxb-...'
+export SLACK_USER='rayhewei@gmail.com'   # optional, defaults to this
+python monitor.py --dry-run --backfill 500 --symbols ASTS
 ```
+
+Drop `--dry-run` once the preview looks right and the messages land in your DMs.
 
 ### 2. Create the GitHub repo and push — one command
 
@@ -135,15 +150,16 @@ the workspace root, with a PAT in hand:
 
 ```powershell
 cd D:\Software\WorkBuddy\Stock
-.\deploy_monitor.ps1 -Token <PAT> -SlackUrl <webhook> -User rayhewei
+.\deploy_monitor.ps1 -Token <PAT> -SlackToken <xoxb-...> -User rayhewei
 ```
 
-That single command creates the private repo, writes the secret, pushes `main`,
-and fires a dry-run. The token travels in an `http.extraheader`, so it is never
-written into `.git/config`. Omit `-SlackUrl` to set the secret later by hand.
+That single command creates the private repo, writes the secrets, pushes `main`,
+and fires a dry-run. The GitLab/GitHub token travels in an `http.extraheader`, so
+it is never written into `.git/config`. Omit `-SlackToken` to set the secrets by
+hand later.
 
 Required PAT scopes: **repo** (contents RW); add **Actions RW** and **Secrets RW**
-if you pass `-SlackUrl` or want the script to trigger the run.
+if you pass `-SlackToken` or want the script to trigger the run.
 
 <details><summary>Manual equivalent</summary>
 
@@ -163,18 +179,23 @@ git commit --amend --reset-author --no-edit
 
 </details>
 
-### 3. Add the secret
+### 3. Add the secrets
 
 **Settings → Secrets and variables → Actions → New repository secret**
 
-- Name: `SLACK_WEBHOOK_URL`
-- Value: the webhook URL from step 1
+| name | value | required |
+|---|---|---|
+| `SLACK_BOT_TOKEN` | the `xoxb-…` token from step 1 | yes |
+| `SLACK_USER` | `rayhewei@gmail.com` | no — the monitor already defaults to it |
 
 ### 4. Verify
 
 **Actions → trend-monitor → Run workflow** with `dry_run = true`. The log prints
-every message it *would* have posted. Then run it again with `dry_run` unchecked
-and a `backfill` of e.g. `400` to replay recent transitions into your channel.
+every message it *would* have sent. Then run it again with `dry_run` unchecked and
+a `backfill` of e.g. `400` to replay recent transitions into your DMs.
+
+If the log shows `slack setup failed permanently: users.lookupByEmail:
+missing_scope`, the bot token is missing one of the scopes in step 1.
 
 > The very first scheduled run posts **nothing** — it only initialises the
 > watermark. This is deliberate: otherwise a fresh repo would dump five years of
@@ -199,14 +220,19 @@ holidays the job runs, finds no new bar, and posts nothing.
 ```bash
 pip install -r requirements.txt
 
-export SLACK_WEBHOOK_URL='https://hooks.slack.com/services/...'
+export SLACK_BOT_TOKEN='xoxb-...'
+export SLACK_USER='rayhewei@gmail.com'   # optional; this is the default
 
-python monitor.py --status           # current state of each symbol, no posting
-python monitor.py --dry-run          # preview what today's run would post
+python monitor.py --status           # current state of each symbol, no sending
+python monitor.py --dry-run          # preview what today's run would send
 python monitor.py --backfill 400     # replay transitions in the last 400 bars
 python monitor.py --symbols ACI ADI  # subset
 python monitor.py                    # the real run (uses the watermark)
 ```
+
+Exit codes, if you ever need to debug a red run: `0` = fine, `1` = Slack setup
+failed permanently (bad token or missing scope — nothing was sent and no
+watermark moved), `2` = no bot token in the environment at all.
 
 ---
 
@@ -214,9 +240,9 @@ python monitor.py                    # the real run (uses the watermark)
 
 | file | role |
 |---|---|
-| `monitor.py` | fetch → rebuild state → detect transitions → post → advance watermark |
+| `monitor.py` | fetch → rebuild state → detect transitions → DM via Slack API → advance watermark |
 | `strategy.py` | **frozen** strategy definitions; verified identical to the research code |
-| `state/state.json` | per-symbol watermark, committed back by the workflow |
+| `state/state.json` | per-symbol watermark + cached Slack user/DM ids, committed back by the workflow |
 | `.github/workflows/trend-monitor.yml` | the schedule and the commit-back step |
 | `requirements.txt` | numpy + pandas only — no ML stack needed to run this |
 
