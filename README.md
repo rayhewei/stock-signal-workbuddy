@@ -158,8 +158,17 @@ and fires a dry-run. The GitLab/GitHub token travels in an `http.extraheader`, s
 it is never written into `.git/config`. Omit `-SlackToken` to set the secrets by
 hand later.
 
-Required PAT scopes: **repo** (contents RW); add **Actions RW** and **Secrets RW**
-if you pass `-SlackToken` or want the script to trigger the run.
+The PAT must be a **fine-grained** one scoped to this repo, with:
+
+| permission | level | why |
+|---|---|---|
+| Contents | Read and write | push code |
+| **Workflows** | **write** | push `.github/workflows/*.yml` — this permission has no read option and is easy to miss; without it GitHub rejects the push with *"refusing to allow a Personal Access Token to create or update workflow without `workflow` scope"* |
+| Actions | Read and write | trigger the run |
+| Secrets | Read and write | write `SLACK_BOT_TOKEN` |
+
+Click-by-click instructions for both tokens: **`GET_CREDENTIALS.md`** in the
+parent folder.
 
 <details><summary>Manual equivalent</summary>
 
