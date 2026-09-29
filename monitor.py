@@ -251,11 +251,19 @@ def main():
             s = strategy.build_state(df, sym)
             cur, d = int(s[-1]), df["date"].iloc[-1]
             word = {1: "BULLISH", -1: "BEARISH", 0: "NEUTRAL"}[cur]
+            # walk back to the bar where the current regime opened — this works
+            # for NEUTRAL too, so "NEUTRAL since" means "flat since", not "today"
             j = len(s) - 1
-            while j > 0 and int(s[j - 1]) == cur and cur != 0:
+            while j > 0 and int(s[j - 1]) == cur:
                 j -= 1
-            print(f"{sym:5s} {d}  {word:8s}  since {df['date'].iloc[j]} "
-                  f"({len(s)-1-j} bars)  model={strategy.FROZEN[sym]['spec']}")
+            since = df['date'].iloc[j]
+            held = len(s) - 1 - j
+            if cur == 0:
+                print(f"{sym:5s} {d}  {word:8s}  flat since {since} "
+                      f"({held} bars)  model={strategy.FROZEN[sym]['spec']}")
+            else:
+                print(f"{sym:5s} {d}  {word:8s}  since {since} "
+                      f"({held} bars)  model={strategy.FROZEN[sym]['spec']}")
         return
 
     if not webhook and not a.dry_run:

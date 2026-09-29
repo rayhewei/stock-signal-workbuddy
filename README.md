@@ -40,6 +40,25 @@ changing it invalidates the out-of-sample result that was measured against it.
 
 ---
 
+### Current state — snapshot taken 2026-09-28
+
+```
+python monitor.py --status
+```
+
+```
+ACI   2026-09-28  BEARISH   since 2025-07-01 (312 bars)  model=E3_drawdown|u0.15|e0.0
+ADBE  2026-09-28  BEARISH   since 2024-04-16 (614 bars)  model=gate_ratio|n200|d0|b0.02
+ADI   2026-09-28  BULLISH   since 2025-05-23 (337 bars)  model=gate_sma|n50|d10|b0.05
+AI    2026-09-28  BEARISH   since 2025-12-08 (201 bars)  model=E3_drawdown|u0.25|e0.0
+ASTS  2026-09-28  NEUTRAL   flat since 2025-11-20 (212 bars)  model=E3_drawdown|u0.25|e0.0
+```
+
+These are *open* trends. Four of the five have been held for 200–600 bars, which
+is what "one directional call over a long window" looks like in practice.
+
+---
+
 ## How it decides
 
 The strategy emits `state[t] ∈ {+1 BULLISH, -1 BEARISH, 0 NEUTRAL}`, computed
@@ -111,11 +130,11 @@ curl -X POST -H 'Content-type: application/json' \
 
 ### 2. Create the GitHub repo and push
 
+The local repo is **already initialised and committed** (`main`, one commit), so
+skip the `git init` / `git add` part — you only need a remote:
+
 ```bash
 cd trend-monitor
-git init -b main
-git add .
-git commit -m "initial commit"
 
 # with the GitHub CLI
 gh repo create trend-monitor --private --source=. --push
@@ -123,6 +142,15 @@ gh repo create trend-monitor --private --source=. --push
 # ...or manually: create an empty repo on github.com, then
 git remote add origin https://github.com/<you>/trend-monitor.git
 git push -u origin main
+```
+
+If you want the commit attributed to you rather than to `trend-monitor
+<monitor@local>`, amend it before pushing:
+
+```bash
+git config user.name  "<your name>"
+git config user.email "<your email>"
+git commit --amend --reset-author --no-edit
 ```
 
 ### 3. Add the secret

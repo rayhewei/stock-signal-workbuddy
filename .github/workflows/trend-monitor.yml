@@ -54,7 +54,7 @@ jobs:
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS+=(--dry-run)
           fi
-          python monitor.py "${ARGS[@]}"
+          python monitor.py ${ARGS[@]+"${ARGS[@]}"}
 
       - name: Commit watermark
         if: github.event_name == 'schedule'
