@@ -1,4 +1,14 @@
 {
-  "last_date": {},
-  "updated_utc": null
+  "last_date": {
+    "ACI": "2026-09-28",
+    "ADBE": "2026-09-28",
+    "ADI": "2026-09-28",
+    "AI": "2026-09-28",
+    "ASTS": "2026-09-28"
+  },
+  "slack": {
+    "dm_channel": "D0C3VGCJNH2",
+    "user_id": "U057TNKNXPW"
+  },
+  "updated_utc": "2026-09-29T07:43:43Z"
 }
