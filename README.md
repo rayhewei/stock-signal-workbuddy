@@ -1,4 +1,4 @@
-# Trend monitor — bullish / bearish alerts via Slack
+# stock-signal-workbuddy — bullish / bearish alerts via Slack DM
 
 Daily GitHub Actions job that watches the five symbols whose frozen strategies
 qualified on the out-of-sample test, and sends you a **Slack direct message** the
@@ -164,8 +164,8 @@ if you pass `-SlackToken` or want the script to trigger the run.
 <details><summary>Manual equivalent</summary>
 
 ```bash
-cd trend-monitor
-git remote add origin https://github.com/rayhewei/trend-monitor.git
+cd stock-signal-workbuddy
+git remote add origin https://github.com/rayhewei/stock-signal-workbuddy.git
 git push -u origin main
 ```
 
@@ -190,7 +190,7 @@ git commit --amend --reset-author --no-edit
 
 ### 4. Verify
 
-**Actions → trend-monitor → Run workflow** with `dry_run = true`. The log prints
+**Actions → stock-signal-workbuddy → Run workflow** with `dry_run = true`. The log prints
 every message it *would* have sent. Then run it again with `dry_run` unchecked and
 a `backfill` of e.g. `400` to replay recent transitions into your DMs.
 
@@ -243,7 +243,7 @@ watermark moved), `2` = no bot token in the environment at all.
 | `monitor.py` | fetch → rebuild state → detect transitions → DM via Slack API → advance watermark |
 | `strategy.py` | **frozen** strategy definitions; verified identical to the research code |
 | `state/state.json` | per-symbol watermark + cached Slack user/DM ids, committed back by the workflow |
-| `.github/workflows/trend-monitor.yml` | the schedule and the commit-back step |
+| `.github/workflows/stock-signal-workbuddy.yml` | the schedule and the commit-back step |
 | `requirements.txt` | numpy + pandas only — no ML stack needed to run this |
 
 ---
