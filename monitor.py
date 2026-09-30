@@ -1,5 +1,5 @@
 """
-Trend monitor for the five QUALIFIED symbols.
+Trend monitor for the QUALIFIED symbols (5 from batch 2, 29 from batch 3).
 
 WHAT IT DOES
 ------------
