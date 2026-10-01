@@ -289,6 +289,38 @@ its own. 23:00 UTC is **19:00 New York in summer** and **18:00 New York in
 winter**, i.e. always at least two hours after the 16:00 ET close. On market
 holidays the job runs, finds no new bar, and posts nothing.
 
+**Observed start times are later than the cron value.** GitHub queues scheduled
+workflows rather than firing them to the second, and on 2026-09-30 and 2026-10-01
+both scheduled runs actually began at ~01:55 UTC (~2h 55m late):
+
+| run | created (UTC) | California | New York | newest bar seen |
+|-----|---------------|-----------|----------|-----------------|
+| #5  | 2026-09-30T01:54:58Z | 2026-09-29 18:54 PDT | 21:54 EDT | 2026-09-29 |
+| #6  | 2026-10-01T01:55:27Z | 2026-09-30 18:55 PDT | 21:55 EDT | 2026-09-30 |
+
+The delay does not cost a day: it lands roughly 6 hours after the 13:00 PT close
+**on the same US calendar date**, so a flip detected Wednesday evening still
+arrives Wednesday evening. Expect notifications around **19:00 Pacific /
+22:00 Eastern**, not 16:00 PT.
+
+---
+
+## Where the data comes from
+
+The job has **no local price database**. On every run `monitor.py` calls the
+Yahoo chart API with `range=5y&interval=1d&includeAdjustedClose=true&events=div,split`
+for each of the 34 symbols, rebuilds the whole state path from bar 1, and then
+only inspects bars strictly after the stored watermark. Two consequences:
+
+* prices are **always freshly pulled**, including split/dividend-adjusted history
+  (that is why BYND and LCID show reverse-split-adjusted entry prices);
+* a bar that Yahoo publishes late is simply picked up on the next run — the
+  watermark advances only to the last bar actually received, so nothing is lost,
+  it is delayed by one day at most.
+
+`state/state.json` holds nothing but the per-symbol watermark and the cached
+Slack DM channel id.
+
 ---
 
 ## Running locally
