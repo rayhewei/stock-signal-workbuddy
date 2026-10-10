@@ -3,8 +3,7 @@ FROZEN A-SHARE STRATEGIES - self-contained, deployment copy.
 
 This file reproduces exactly the pieces of the research code that the frozen
 strategies use. It is deliberately dependency-light (numpy + pandas only) and
-contains no research-only machinery. It is fully independent of strategy.py
-(the US file); nothing here is shared with it, so neither can break the other.
+contains no research-only machinery. It is fully independent of strategy.py (the US file) and of ashare2_strategy.py (the 501-1000 batch); nothing here is shared with either, so none of them can break another.
 
 DO NOT EDIT THESE DEFINITIONS. Each frozen configuration is identified by the
 SHA-256 recorded in reports/batchcn_freeze.json. Changing anything here changes
@@ -18,8 +17,8 @@ Semantics (identical to the research harness):
 
 Contents
 --------
-  38 entries, all from the A-share batch (batchcn,成交额前 500 -> 439 analysed),
-  generated from batchcn_freeze.json. Rule version: batch-freeze-v1.
+  38 entries, all from the A-share batch (batchcn, 成交额前 500 -> 439 analysed), generated from
+  reports/batchcn_freeze.json. Rule version: batch-freeze-v1.
 
 Strategy kinds present here:
   "rule"     weighted sum of causally normalised features -> hysteresis thresholds
@@ -550,15 +549,23 @@ def structure_block(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def regime_block(df: pd.DataFrame) -> pd.DataFrame:
-    """vol_regime, adx_pct, trend_regime - causal rolling percentiles."""
+    """vol_regime, adx_regime, adx_pct, trend_regime, chop20 - causal rolling stats."""
     c = df["close"]
     f = pd.DataFrame(index=df.index)
     a = atr(df, 14) / (c + EPS)
     f["vol_regime"] = a.rolling(252, min_periods=120).rank(pct=True)
     ad, _, _ = adx_dmi(df, 14)
+    f["adx_regime"] = np.where(ad > 25, 1.0, 0.0)
     f["adx_pct"] = ad.rolling(252, min_periods=120).rank(pct=True)
     s50 = slope(c.rolling(50, min_periods=50).mean(), 20)
     f["trend_regime"] = np.where(s50.to_numpy() > 0, 1.0, -1.0)
+    # choppiness: how much of the 20-bar range was eaten by single-bar true ranges.
+    # atr(df, 1) is just the true range (alpha = 1 collapses the EMA to itself).
+    rng = (df["high"].rolling(20, min_periods=20).max() -
+           df["low"].rolling(20, min_periods=20).min())
+    f["chop20"] = 100.0 * np.log10(
+        (atr(df, 1).rolling(20, min_periods=20).sum() + EPS) /
+        (rng + EPS)) / np.log10(20)
     return f
 
 
