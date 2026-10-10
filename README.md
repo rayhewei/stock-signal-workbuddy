@@ -593,3 +593,231 @@ An END event additionally carries the span, exit price, signed move and its
 SUCCESS / PARTIAL / FAILURE label, plus how many bars the leg lasted. The model id
 is always there — with 38 symbols on 27 configurations you need to know which
 rule spoke.
+
+
+# Part III — A-share monitor, batch 2 (40 symbols: turnover ranks 501-1000)
+================================================================================
+
+Batch `cn2` pushed the same pre-registered pipeline (`batch-freeze-v1`) over the
+A-share universe ranked 501-1000 by turnover. It is a third independent job in
+this repository: it imports nothing from either of the other two, keeps its own
+watermark file, and has its own concurrency group.
+
+| job | file | state file | symbols | cron (UTC) |
+|---|---|---|---|---:|
+| US, 34 symbols | `strategy.py` / `monitor.py` | `state/state.json` | 34 | `23:00` Mon-Fri |
+| A-share part II | `ashare_strategy.py` / `ashare_monitor.py` | `state/ashare_state.json` | 38 | `09:00`, `12:00` Mon-Fri |
+| **A-share part III** | **`ashare2_strategy.py` / `ashare2_monitor.py`** | **`state/ashare2_state.json`** | **40** | **`10:00`, `13:00` Mon-Fri** |
+
+## ⚠️ The warning applies identically here — read it before trusting a signal
+--------------------------------------------------------------------------------
+
+Nothing below is a trading recommendation, and this batch is the weakest of the
+three to lean on.
+
+* **Tier 1 = 0.** Not one of the 40 symbols qualified on a configuration that
+  survived both the exact null-model test (`null_p <= 0.10`) and the boundary
+  perturbation check. They are Tier 2 (33) or Tier 3 (7) picks,
+  which means "best available", not "proven".
+* **Observed 45 vs expected 36.25 (ratio 1.24).** That looks like the first
+  positive excursion across all four batches, and on its own it is not nothing.
+  It is also the 4th attempt, so across-batch selection eats most of it: pooling
+  all four batches gives 117 vs 106.63, **z = 1.27** (one-sided p ~ 0.10).
+* **The sharpest counter-argument is in the table.** Of the 40 symbols,
+  **32 carry `null_p = 0.500`** — they completed exactly ONE out-of-sample segment and got it right. A strategy with real predictive edge
+  should show multi-segment symbols whose `null_p` falls well below 0.5. What is
+  here instead is mostly single coin flips that came up heads.
+* **A selection bias I cannot remove.** The universe was defined from a
+  2026-10-09 turnover ranking while every backtest ends 2026-09-30, so
+  "take ranks 501-1000" uses two days of information from after the test window.
+  Part of the 1.24 may simply be that.
+
+What this job is: a faithful, deterministic tracker of a frozen rule's state.
+What it is not: evidence those rules predict anything.
+
+## What is monitored
+--------------------------------------------------------------------------------
+
+500 tickers were ranked; 431 survived data sufficiency (>= 1000 bars; 2 were
+unreachable Beijing-exchange codes and 69 listed less than five years ago). Those
+431 produced **45 QUALIFIED**, and **40 ship here**:
+
+> **Five qualified symbols are deliberately NOT here** — SH600383, SH603667,
+> SH688202, SZ301099, SZ301128 appear in both A-share batches (the rankings were
+> snapshotted on different days). Their frozen config and sha256 are identical in
+> both runs, so watching them twice would emit every alert twice. They already
+> run in Part II.
+
+Strategy kinds among the 40: 24 distinct configurations. Note that "one unique
+strategy per stock" is **not** what the pipeline optimises for — each symbol
+independently picks the best rule for itself under
+`batch-freeze-v1`, and ties are allowed.
+
+| strategy kind | symbols |
+|---|---:|
+| structural (`gate` / `donch` / `matrend`) | 16 |
+| statistical (`E3_drawdown`) | 7 |
+| regime (`F1_volstate` / `F3_chop`) | 11 |
+| structure (`C1_breakout`) | 4 |
+| trend (`A2_ma_slope`) | 2 |
+
+## Verification done before it was switched on
+--------------------------------------------------------------------------------
+
+Three checks, all clean, in this order:
+
+1. **Deployment copy vs research pipeline**, local snapshot, bar for bar —
+   `40/40 identical, 0 differing bars` (`reports/_cn_verify_deploy_cn2.txt`).
+   Batch II was re-verified after the shared emitter was refactored: still
+   `38/38`, 0 differing bars.
+2. **SHA-256** of every frozen entry — `40/40` match `batchcn2_freeze.json`.
+3. **Live Tencent pull**, aligned by date against the verified path —
+   `40/40` symbols, **total differing bars 0**, **max price drift 0.000000**,
+   overlap 1029-1212 bars each, 2 new bars each. Check 3 is the one that matters:
+   it proves the process running in Actions — different IP, reverse pagination to
+   beat the 640-row cap, recomputing from bar 1 — lands on the same path that the
+   out-of-sample test was run against, rather than merely being the same code.
+
+Two additions were needed to make this possible, both in the shared emitter
+`src/_cn_emit.py` so both batches stay identical:
+
+* `regime_block` gained **`adx_regime`** and **`chop20`**, which the `F3_chop` and
+  `F1_volstate` rules read. Batch II's emitted file was re-verified after this —
+  its 38 entries are byte-identical, only the unused columns appeared.
+* The monitor tries **two Tencent hosts**. During this batch's data collection
+  `web.ifzq.gtimg.cn` started answering with the WAF's 501 page while
+  `ifzq.gtimg.cn` kept working, so neither can be assumed reliable.
+
+## Current state — snapshot taken 2026-10-09
+--------------------------------------------------------------------------------
+
+**8 bullish · 16 bearish · 16 neutral.** Per-symbol detail is in
+`state/ashare2_state.json`; the snapshot DM posted at cutover listed each symbol
+with the date its current regime opened.
+
+## Schedule
+--------------------------------------------------------------------------------
+
+`cron: '0 10,13 * * 1-5'` = **18:00 and 21:00 CST** (Shanghai/Shenzhen close at
+15:00 CST; no DST in China). Two slots because GitHub routinely starts cron jobs
+late; the second is a free retry that costs nothing, since the per-symbol
+watermark means a second run finds no new bars and posts nothing. The slots are
+offset from the other two jobs on purpose: all three commit their watermark back,
+and keeping them apart keeps those pushes from racing (they also rebase-retry).
+
+Chinese holidays need no special handling — no new bar means no watermark
+movement, and everything since the watermark is replayed in one go when trading
+resumes. A holiday costs latency, never a signal.
+
+## Where the data comes from
+--------------------------------------------------------------------------------
+
+Tencent `fqkline`, forward-adjusted (qfq), from **2021-09-30** — the same start
+date the research used. The endpoint silently caps at 640 rows and returns the
+MOST RECENT 640, so the client paginates backwards until a page comes back short.
+Row layout is `[date, open, close, high, low, volume]`.
+
+Starting from 2021 rather than "the last three years" is deliberate: several state
+machines use `adjust=False` EMAs whose value at bar t depends on every earlier
+bar, so a truncated window drifts the whole path. Appending new bars never
+changes earlier bars, so this stays exact as time passes.
+
+qfq prices are re-based when a dividend goes ex. Every feature these strategies
+use is a ratio within the same series, so a re-basing moves nothing except ratios
+straddling the ex-date, and those recover once the window rolls past — which is
+why prices in messages are qfq prices, not the raw quote.
+
+## Running locally
+--------------------------------------------------------------------------------
+
+```bash
+pip install -r requirements.txt
+export SLACK_BOT_TOKEN=xoxb-...
+export SLACK_USER=U057TNKNXPW            # or an email
+
+python ashare2_monitor.py --status                 # what each symbol is doing now
+python ashare2_monitor.py --dry-run --backfill 20  # recent transitions, post nothing
+python ashare2_monitor.py --snapshot               # one summary DM, seeds watermarks
+python ashare2_monitor.py                          # normal: watermark -> now
+```
+
+`ashare2_strategy.py` is generated — edit nothing in it by hand. It comes from
+`src/_cn2_export_strategy.py` off `reports/batchcn2_freeze.json`; the same shared
+templates produce Part II's file.
+
+## Message format
+--------------------------------------------------------------------------------
+
+Identical shape to Part II:
+
+```
+🔻 *[A股] 中国西电 SH601179 — BEARISH trend ENDED*
+• 标的 Symbol: *中国西电 SH601179*
+• 方向 Direction: *BEARISH*（空头）
+• 区间 Span: 2026-06-24 → *2026-10-09*
+• 价格 Entry 6.31 → Exit 6.90
+• 涨跌 Move over the trend: -9.35% (PARTIAL)
+• 持仓 Bars held: 71
+• 模型 Model: `F3_chop|u0.35|e0.0`
+```
+
+The signed move is computed from the actual entry and exit closes of that leg, so
+it is the realised move, not a forecast. Because these configurations mostly slice
+choppily, expect a large share of PARTIAL outcomes and short legs — that is the
+failure mode the research documented, not a bug in the monitor.
+
+## The 40 symbols
+--------------------------------------------------------------------------------
+
+`Seg` is the number of completed out-of-sample segments; `null_p` is the exact
+probability that a random sign sequence over the same segment boundaries would
+also score 100% (lower = harder to explain by chance); `Tier` is the pre-registered
+freeze tier.
+
+| Symbol | Name | Family | Frozen config | Seg | null_p | Tier | SHA-256 |
+|---|---|---|---|---:|---:|---:|---|
+| SH600066 | 宇通客车 | structural | `gate_ratio|n150|d20|b0.02` | 2 | 0.250 | 2 | `373347c8c79aaa7d` |
+| SH600096 | 云天化 | statistical | `E3_drawdown|u0.35|e0.0` | 1 | 0.500 | 2 | `386ed0259bead494` |
+| SH600157 | 永泰能源 | regime | `F3_chop|u0.35|e0.0` | 1 | 0.500 | 2 | `d650f84d87e7ed03` |
+| SH600343 | 航天动力 | structural | `gate_sma|n100|d10|b0.0` | 2 | 0.500 | 2 | `4026bac0de585d8c` |
+| SH600426 | 华鲁恒升 | structural | `gate_ratio|n100|d0|b0.02` | 2 | 0.250 | 2 | `0f91a69217a4de86` |
+| SH600588 | 用友网络 | statistical | `E3_drawdown|u0.15|e0.0` | 1 | 0.500 | 2 | `d81997a1e22e53da` |
+| SH600613 | 神奇制药 | structure | `C1_breakout|u0.35|e0.0` | 1 | 0.500 | 2 | `f7b4c9d8c655747e` |
+| SH600617 | 国新能源 | statistical | `E3_drawdown|u0.15|e0.0` | 1 | 0.500 | 3 | `05deed3e0e13b999` |
+| SH600785 | 新华百货 | regime | `F1_volstate|u0.25|e0.1` | 1 | 0.500 | 3 | `76d5681465a42df9` |
+| SH600967 | 内蒙一机 | structural | `donch|n100|t5.0` | 1 | 0.500 | 2 | `3ab8878019fe132e` |
+| SH601126 | 四方股份 | regime | `F1_volstate|u0.25|e0.0` | 2 | 0.250 | 3 | `aa638c45fccc01dc` |
+| SH601179 | 中国西电 | regime | `F3_chop|u0.35|e0.0` | 2 | 0.250 | 3 | `c47db60979def6d6` |
+| SH601918 | 新集能源 | trend | `A2_ma_slope|u0.5|e0.0` | 2 | 0.250 | 2 | `8ae9f446bdc0acd8` |
+| SH601991 | 大唐发电 | structural | `gate_sma|n200|d20|b0.05` | 1 | 0.500 | 2 | `c54de3ef63cf73e9` |
+| SH603260 | 合盛硅业 | structural | `matrend|f50|s200|st8.0` | 1 | 0.500 | 2 | `d767efa099161764` |
+| SH603345 | 安井食品 | statistical | `E3_drawdown|u0.15|e0.0` | 1 | 0.500 | 2 | `3ae5ce67585a7b4d` |
+| SH603619 | 中曼石油 | statistical | `E3_drawdown|u0.15|e0.0` | 1 | 0.500 | 2 | `1cb61553e17c8a0a` |
+| SH605577 | 龙版传媒 | regime | `F1_volstate|u0.35|e0.2` | 1 | 0.500 | 2 | `eb5873faeccf98bc` |
+| SH688020 | 方邦股份 | structure | `C1_breakout|u0.35|e0.0` | 1 | 0.500 | 2 | `bd94ec5ea1fab334` |
+| SH688027 | 国盾量子 | regime | `F1_volstate|u0.15|e0.0` | 3 | 0.125 | 2 | `91a84ec47857e8f6` |
+| SH688090 | 瑞松科技 | statistical | `E3_drawdown|u0.15|e0.0` | 2 | 0.250 | 2 | `6bab2c1999cb5c9b` |
+| SH688127 | 蓝特光学 | structural | `gate_sma|n250|d20|b0.05` | 1 | 0.500 | 2 | `ba4ea4c9069a6d20` |
+| SH688257 | 新锐股份 | trend | `A2_ma_slope|u0.15|e0.0` | 2 | 0.500 | 2 | `3fae56f2f10456a8` |
+| SH688268 | 华特气体 | structural | `gate_sma|n250|d10|b0.05` | 1 | 0.500 | 2 | `9b5eefad4646b0e6` |
+| SH688308 | 欧科亿 | structural | `gate_ratio|n200|d10|b0.02` | 1 | 0.500 | 3 | `7002638ba43d74ec` |
+| SH688322 | 奥比中光-W | regime | `F1_volstate|u0.25|e0.0` | 1 | 0.500 | 2 | `8128a1d4fdba484e` |
+| SH688368 | 晶丰明源 | structure | `C1_breakout|u0.35|e0.0` | 1 | 0.500 | 2 | `63e29280c712f798` |
+| SH688625 | 呈和科技 | structural | `gate_ratio|n150|d20|b0.02` | 1 | 0.500 | 2 | `21e820574184791a` |
+| SZ000519 | 中兵红箭 | structural | `matrend|f10|s50|st8.0` | 1 | 0.500 | 2 | `0c820d863173b1ea` |
+| SZ002271 | 东方雨虹 | statistical | `E3_drawdown|u0.15|e0.0` | 1 | 0.500 | 2 | `100b6f4efb84fd72` |
+| SZ002429 | 兆驰股份 | regime | `F1_volstate|u0.25|e0.1` | 1 | 0.500 | 3 | `f0ff54e4430f6397` |
+| SZ002465 | 海格通信 | structure | `C1_breakout|u0.35|e0.0` | 1 | 0.500 | 3 | `728558a9cc34f495` |
+| SZ002552 | 宝鼎科技 | regime | `F1_volstate|u0.25|e0.1` | 1 | 0.500 | 2 | `2279d65d43443cde` |
+| SZ300115 | 长盈精密 | regime | `F1_volstate|u0.25|e0.1` | 1 | 0.500 | 2 | `d675c9dffdd25b6b` |
+| SZ300726 | 宏达电子 | structural | `gate_ratio|n150|d20|b0.0` | 2 | 0.500 | 2 | `6fec393c58ca08b1` |
+| SZ300762 | 上海瀚讯 | structural | `gate_sma|n200|d10|b0.05` | 2 | 0.250 | 2 | `6ccb1c6ac0361530` |
+| SZ300975 | 商络电子 | structural | `gate_sma|n250|d5|b0.05` | 1 | 0.500 | 2 | `26c79eff70976ecf` |
+| SZ301021 | 英诺激光 | structural | `gate_sma|n150|d10|b0.05` | 1 | 0.500 | 2 | `ac6201721d426e0e` |
+| SZ301123 | 奕东电子 | regime | `F3_chop|u0.35|e0.0` | 1 | 0.500 | 2 | `505660aeb68754b9` |
+| SZ301200 | 大族数控 | structural | `donch|n100|t5.0` | 1 | 0.500 | 2 | `79cbf97b41e3087c` |
+
+Note how many `Seg = 1` rows there are: with a single completed segment,
+`null_p` cannot go below 0.500 no matter how good the rule looks. That is the
+whole reason this batch should be read as "mechanically compliant" rather than
+"validated".
