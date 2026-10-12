@@ -821,3 +821,213 @@ Note how many `Seg = 1` rows there are: with a single completed segment,
 `null_p` cannot go below 0.500 no matter how good the rule looks. That is the
 whole reason this batch should be read as "mechanically compliant" rather than
 "validated".
+
+# Part IV — A-share monitor, batch 3 (48 symbols: turnover ranks 1001-2000)
+================================================================================
+
+Batch `cn3` pushed the same pre-registered pipeline (`batch-freeze-v1`) over the
+A-share universe ranked 1001-2000 by turnover. It is a fourth independent job in
+this repository: it imports nothing from the other three, keeps its own watermark
+file, and has its own concurrency group.
+
+| job | file | state file | symbols | cron (UTC) |
+|---|---|---|---|---:|
+| US, 34 symbols | `strategy.py` / `monitor.py` | `state/state.json` | 34 | `23:00` Mon-Fri |
+| A-share part II | `ashare_strategy.py` / `ashare_monitor.py` | `state/ashare_state.json` | 38 | `09:00`, `12:00` Mon-Fri |
+| A-share part III | `ashare2_strategy.py` / `ashare2_monitor.py` | `state/ashare2_state.json` | 40 | `10:00`, `13:00` Mon-Fri |
+| **A-share part IV** | **`ashare3_strategy.py` / `ashare3_monitor.py`** | **`state/ashare3_state.json`** | **48** | **`11:00`, `14:00` Mon-Fri** |
+
+## ⚠️ The warning applies identically here — read it before trusting a signal
+--------------------------------------------------------------------------------
+
+* **Tier 1 = 0.** Not one of the 48 symbols qualified on a configuration that
+  survived both the exact null-model test (`null_p <= 0.10`) and the boundary
+  perturbation check. They are Tier 2 (40) or Tier 3 (8) picks:
+  "best available", not "proven". This is now true of every batch run so far —
+  five batches, 2,200+ symbols, zero Tier 1.
+* **Observed 48 vs expected 41.85 by chance (ratio 1.15, z = +1.20).** The search
+  evaluated 371,394 configurations; the exact null model says a pure coin-flip on
+  the same segment boundaries would have thrown up ~41.85 clean symbols anyway.
+  48 is what chance plus a little noise looks like.
+* **The sharpest counter-argument is in the table.** Of the 48 symbols,
+  **38 carry `null_p = 0.500`** — they completed exactly ONE out-of-sample
+  segment and got it right. A rule with real predictive edge should show
+  multi-segment symbols whose `null_p` falls well below 0.5; what is here is
+  mostly single coin flips that came up heads.
+* **Data and universe are aligned in this batch.** Both the ranking and every
+  backtest end 2026-10-09, so unlike part III there is no "ranking uses
+  information from after the test window" caveat. It did not change the verdict.
+
+What this job is: a faithful, deterministic tracker of a frozen rule's state.
+What it is not: evidence those rules predict anything.
+
+## What is monitored
+--------------------------------------------------------------------------------
+
+1000 tickers were ranked; **878** survived data sufficiency (>= 1000 bars; 12 were
+Beijing-exchange codes Tencent has no history for and 110 listed less than five
+years ago). Those 878 produced **48 QUALIFIED**, and all **48 ship here** — none
+of them was already watched by part II or part III.
+
+Strategy kinds among the 48: 26 distinct configurations. "One unique strategy
+per stock" is **not** what the pipeline optimises for — each symbol independently
+picks the best rule for itself under `batch-freeze-v1`, and ties are allowed.
+
+| strategy kind | symbols |
+|---|---:|
+| structural (`gate` / `donch` / `matrend`) | 23 |
+| structure (`C1_breakout`) | 10 |
+| regime (`F1_volstate` / `F3_chop`) | 9 |
+| statistical (`E3_drawdown`) | 3 |
+| trend (`A2_ma_slope`) | 3 |
+
+## Verification done before it was switched on
+--------------------------------------------------------------------------------
+
+Three checks, all clean:
+
+1. **Deployment copy vs research pipeline**, local snapshot, bar for bar —
+   `48/48 identical, 0 differing bars`.
+2. **SHA-256** of every frozen entry — `48/48` match `batchcn3_freeze.json`.
+3. **Live Tencent pull**, aligned by date against the verified path —
+   `48/48` symbols, **total differing bars 0**, **max price drift 0.000000**.
+   Check 3 is the one that matters: it proves the process running in Actions —
+   different IP, reverse pagination to beat the 640-row cap, recomputing from
+   bar 1 — lands on the same path the out-of-sample test was run against.
+
+The monitor tries **three Tencent endpoints**, remembering the one that last
+answered: `ifzq.gtimg.cn`, `web.ifzq.gtimg.cn` and
+`proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get`. On 2026-10-11 the WAF
+began returning its 501 page for both gtimg hosts while the proxy kept serving an
+identical qfqday payload (verified bar-for-bar).
+
+## Watermarks start at 2026-10-09 on purpose
+--------------------------------------------------------------------------------
+
+Deployment happened while the **2026-10-12 session was still open**, and Tencent
+serves the live intraday bar as an ordinary row. Seeding watermarks from it would
+have marked 10-12 as already reported and swallowed whatever the closing bar
+produced, so every watermark starts at the last completed session, 2026-10-09.
+The first scheduled run replays 10-12 in full and posts its flips.
+
+## Schedule
+--------------------------------------------------------------------------------
+
+`cron: '0 11,14 * * 1-5'` = **19:00 and 22:00 CST** (Shanghai/Shenzhen close at
+15:00 CST; no DST in China). Two slots because GitHub routinely starts cron jobs
+late; the second is a free retry that costs nothing. The slots are offset from the
+other three jobs on purpose: each commits its own watermark back, and keeping them
+apart keeps those pushes from racing (they also rebase-retry).
+
+## Where the data comes from
+--------------------------------------------------------------------------------
+
+Tencent `fqkline`, forward-adjusted (qfq), from **2021-09-30** — the same start
+date the research used. The endpoint silently caps at 640 rows and returns the
+MOST RECENT 640, so the client paginates backwards until a page comes back short.
+Row layout is `[date, open, close, high, low, volume]`.
+
+Starting from 2021 rather than "the last three years" is deliberate: several state
+machines use `adjust=False` EMAs whose value at bar t depends on every earlier
+bar, so a truncated window drifts the whole path. Appending new bars never changes
+earlier bars, so this stays exact as time passes.
+
+## Running locally
+--------------------------------------------------------------------------------
+
+```bash
+pip install -r requirements.txt
+export SLACK_BOT_TOKEN=xoxb-...
+export SLACK_USER=U057TNKNXPW            # or an email
+
+python ashare3_monitor.py --status                 # what each symbol is doing now
+python ashare3_monitor.py --dry-run --backfill 20  # recent transitions, post nothing
+python ashare3_monitor.py --snapshot               # one summary DM, seeds watermarks
+python ashare3_monitor.py                          # normal: watermark -> now
+```
+
+`ashare3_strategy.py` is generated — edit nothing in it by hand. It comes from
+`src/_cn3_export_strategy.py` off `reports/batchcn3_freeze.json`; the same shared
+templates produce parts II and III.
+
+## Message format
+--------------------------------------------------------------------------------
+
+Identical shape to parts II and III:
+
+```
+🔺 *[A股] 中远海特 SH600428 — BULLISH trend STARTED*
+• 标的 Symbol: *中远海特 SH600428*
+• 方向 Direction: *BULLISH*（多头）
+• 起始日 Start date: *2026-10-12*
+• 入场价 Entry (close, 前复权): 10.95
+• 模型 Model: `C1_breakout|u0.35|e0.0`
+```
+
+Because these configurations mostly slice choppily, expect a large share of
+PARTIAL outcomes and short legs — that is the documented failure mode of the
+research, not a bug in the monitor.
+
+## The 48 symbols
+--------------------------------------------------------------------------------
+
+`Seg` is the number of completed out-of-sample segments; `null_p` is the exact
+probability that a random sign sequence over the same segment boundaries would
+also score 100% (lower = harder to explain by chance); `Tier` is the pre-registered
+freeze tier.
+
+| Symbol | Name | Family | Frozen config | Seg | null_p | Tier | SHA-256 |
+|---|---|---|---|---:|---:|---:|---|
+| SH600072 | 中船科技 | structural | `matrend|f50|s200|st8.0` | 1 | 0.500 | 3 | `f0af4c99a0b345fe` |
+| SH600161 | 天坛生物 | structural | `gate_sma|n150|d5|b0.05` | 1 | 0.500 | 2 | `31dc34c3f9035aef` |
+| SH600415 | 小商品城 | regime | `F1_volstate|u0.35|e0.0` | 1 | 0.500 | 2 | `3b9d3ae0e5618210` |
+| SH600436 | 片仔癀 | structural | `gate_sma|n250|d20|b0.05` | 1 | 0.500 | 2 | `015ca490874828c6` |
+| SH600726 | 华电能源 | structural | `gate_sma|n200|d10|b0.0` | 1 | 0.500 | 3 | `bd88e960ed199e05` |
+| SH600758 | 辽宁能源 | structure | `C1_breakout|u0.35|e0.0` | 2 | 0.250 | 2 | `d694980659ceaa2b` |
+| SH600838 | 上海九百 | structure | `C4_donchian|u0.35|e0.0` | 2 | 0.250 | 3 | `c547d36361a82b5b` |
+| SH600845 | 宝信软件 | structural | `gate_sma|n250|d20|b0.05` | 1 | 0.500 | 2 | `7fe8cf9ff9fb32bf` |
+| SH600885 | 宏发股份 | structural | `gate_sma|n150|d20|b0.05` | 1 | 0.500 | 3 | `76bba4a5c58c79d6` |
+| SH600901 | 江苏金租 | structural | `gate_ratio|n200|d0|b0.02` | 1 | 0.500 | 2 | `fd6e48155ee94d92` |
+| SH601595 | 上海电影 | regime | `F1_volstate|u0.25|e0.0` | 1 | 0.500 | 2 | `5cd76a2100089cc0` |
+| SH601633 | 长城汽车 | structural | `matrend|f50|s200|st8.0` | 1 | 0.500 | 3 | `1c87130a19112bca` |
+| SH603171 | 税友股份 | structure | `C1_breakout|u0.35|e0.2` | 1 | 0.500 | 2 | `8bfb7c088ff624be` |
+| SH603185 | 弘元绿能 | trend | `A2_ma_slope|u0.15|e0.0` | 2 | 0.250 | 2 | `031bf4b07b9c8d5a` |
+| SH603318 | 水发燃气 | structure | `C1_breakout|u0.35|e0.0` | 2 | 0.250 | 2 | `5461a8ca00a71c6b` |
+| SH603669 | 灵康药业 | structure | `C1_breakout|u0.35|e0.0` | 1 | 0.500 | 2 | `8fc6b51d24977689` |
+| SH603800 | 洪田股份 | regime | `F1_volstate|u0.25|e0.0` | 1 | 0.500 | 2 | `12d7e39103477158` |
+| SH603890 | 春秋电子 | structural | `gate_sma|n200|d5|b0.05` | 2 | 0.250 | 2 | `2913043c1141839d` |
+| SH605177 | 东亚药业 | regime | `F1_volstate|u0.25|e0.2` | 1 | 0.500 | 3 | `49abe31731219ee8` |
+| SH605196 | 华通线缆 | structural | `donch|n20|t5.0` | 1 | 0.500 | 2 | `caaff8335274eb63` |
+| SH688158 | 优刻得 | structural | `matrend|f20|s100|st8.0` | 2 | 0.250 | 2 | `8eebf3a047b12c15` |
+| SH688375 | 国博电子 | trend | `A2_ma_slope|u0.5|e0.0` | 2 | 0.250 | 2 | `3b13f3250c155e8a` |
+| SH688383 | 新益昌 | structural | `gate_ratio|n200|d0|b0.02` | 1 | 0.500 | 2 | `7664cb2b2c0561ed` |
+| SZ000967 | 盈峰环境 | structural | `donch|n100|t2.0` | 1 | 0.500 | 2 | `e6162f06a6b0e8f0` |
+| SZ002128 | 电投能源 | structural | `donch|n20|t5.0` | 1 | 0.500 | 2 | `65998226d01aafb0` |
+| SZ002158 | 汉钟精机 | structure | `C1_breakout|u0.35|e0.1` | 1 | 0.500 | 2 | `a437524d74a860cd` |
+| SZ002165 | 红 宝 丽 | structure | `C1_breakout|u0.35|e0.2` | 1 | 0.500 | 2 | `69e2db51a131b5cf` |
+| SZ002180 | 奔图科技 | structural | `matrend|f50|s200|st8.0` | 1 | 0.500 | 2 | `4a5f4f13a6670978` |
+| SZ002237 | 恒邦股份 | statistical | `E3_drawdown|u0.15|e0.0` | 1 | 0.500 | 2 | `dc0ed34d8c78b57d` |
+| SZ002379 | 宏桥控股 | structural | `donch|n100|t5.0` | 1 | 0.500 | 2 | `fbb506fc1fd04493` |
+| SZ002385 | 大北农 | structural | `matrend|f50|s200|st8.0` | 1 | 0.500 | 3 | `22e77334f7f3365e` |
+| SZ002544 | 普天科技 | statistical | `E3_drawdown|u0.15|e0.0` | 2 | 0.250 | 3 | `f9ba856eaddc89e9` |
+| SZ002759 | ST天际 | regime | `F3_chop|u0.35|e0.0` | 1 | 0.500 | 2 | `2ef2202aa2b84239` |
+| SZ003001 | 中岩大地 | structural | `gate_ratio|n200|d0|b0.0` | 1 | 0.500 | 2 | `9369702048fae2f4` |
+| SZ300001 | 特锐德 | structural | `gate_sma|n200|d0|b0.05` | 1 | 0.500 | 2 | `39cbf025e4671ce5` |
+| SZ300015 | 爱尔眼科 | structural | `matrend|f20|s100|st8.0` | 1 | 0.500 | 2 | `d3ed49e66808c0b4` |
+| SZ300065 | 海兰信 | structure | `C1_breakout|u0.35|e0.2` | 1 | 0.500 | 2 | `3a433138407647a7` |
+| SZ300069 | 金利华电 | structure | `C1_breakout|u0.35|e0.2` | 1 | 0.500 | 2 | `9420da65e9a35c59` |
+| SZ300100 | 双林股份 | regime | `F1_volstate|u0.25|e0.0` | 1 | 0.500 | 2 | `adf0fb8258f759f1` |
+| SZ300102 | 乾照光电 | regime | `F1_volstate|u0.25|e0.0` | 1 | 0.500 | 2 | `b5d6775cd4bb0115` |
+| SZ300137 | 先河环保 | structural | `gate_sma|n200|d0|b0.05` | 2 | 0.500 | 2 | `97797c597154dd0c` |
+| SZ300257 | 开山股份 | structural | `gate_ratio|n200|d20|b0.02` | 2 | 0.250 | 2 | `a7e9c4b1dc473ed8` |
+| SZ300290 | ST荣科 | regime | `F1_volstate|u0.25|e0.0` | 1 | 0.500 | 2 | `e9ef7fb70b1591cb` |
+| SZ300736 | 百邦科技 | structural | `gate_ratio|n200|d0|b0.0` | 1 | 0.500 | 2 | `fbac3d334d5c6264` |
+| SZ300779 | 惠城环保 | statistical | `E3_drawdown|u0.25|e0.0` | 1 | 0.500 | 2 | `e71cdbb517c0ea0d` |
+| SZ300898 | 熊猫乳品 | trend | `A2_ma_slope|u0.5|e0.0` | 1 | 0.500 | 2 | `b665f212ff3ca851` |
+| SZ301013 | 利和兴 | regime | `F3_chop|u0.35|e0.0` | 1 | 0.500 | 2 | `130a1b6b83531123` |
+| SZ301306 | 西测测试 | structure | `C4_donchian|u0.35|e0.0` | 2 | 0.250 | 2 | `11461cfffdbe1988` |
+
+Note how many `Seg = 1` rows there are: with a single completed segment,
+`null_p` cannot go below 0.500 no matter how good the rule looks. That is the
+whole reason this batch should be read as "mechanically compliant" rather than
+"validated".
