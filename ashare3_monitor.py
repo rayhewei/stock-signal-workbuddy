@@ -89,7 +89,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ashare3_strategy as strategy  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE_PATH = os.path.join(HERE, "state", "ashare2_state.json")
+STATE_PATH = os.path.join(HERE, "state", "ashare3_state.json")
 TOKEN_ENV = "SLACK_BOT_TOKEN"
 USER_ENV = "SLACK_USER"
 DEFAULT_SLACK_USER = "rayhewei@gmail.com"
