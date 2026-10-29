@@ -616,28 +616,6 @@ def post_dm(token: str, channel: str, text: str, attempts: int = 3):
     return False, last
 
 
-# ---------------------------------------------------------------------------
-def resolve_session(syms: list[str]) -> tuple[str, datetime, str]:
-    """
-    Ask Yahoo for today's trading window. Returns (session date, close UTC,
-    provenance note). Falls back to today's calendar date at 16:00 ET when the
-    payload has no trading period, which is right except on early closes.
-    """
-    now = now_ny()
-    for sym in syms[:5]:
-        try:
-            meta = yahoo(sym, "1d", "1d").get("meta", {})
-        except Exception:                               # noqa: BLE001
-            continue
-        sdate, start, end = session_from_meta(meta)
-        if end is not None:
-            return sdate, end, f"currentTradingPeriod via {sym}"
-        break
-    close_at = now.replace(hour=16, minute=0, second=0, microsecond=0)
-    return now.strftime("%Y-%m-%d"), close_at.astimezone(timezone.utc), \
-        "assumed 16:00 ET"
-
-
 def probe(syms: list[str], session_date: str) -> None:
     """
     Show exactly how today's bar is constructed, and verify the 5-minute route
