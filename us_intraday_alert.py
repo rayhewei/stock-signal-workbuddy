@@ -387,11 +387,17 @@ def inspect(sym: str, session_date: str) -> dict:
     except Exception as e:                                  # noqa: BLE001
         out["skip"] = f"fetch failed: {str(e)[:70]}"
         return out
-    if source == "none" or len(df) < 60:
+    diag["source"] = source
+    diag["bars"] = len(df)
+    out.update(diag=diag)
+    if source == "none":
         out["skip"] = f"no provisional bar today ({diag})"
         return out
+    if len(df) < 60:
+        out["skip"] = f"too few bars to score: {len(df)} ({diag})"
+        return out
     if str(df["date"].iloc[-1]) != session_date:
-        out["skip"] = f"no provisional bar today ({diag})"
+        out["skip"] = f"provisional bar is not today's ({diag})"
         return out
     if float(df["volume"].iloc[-1] or 0) <= 0:
         out["skip"] = "today's bar has no prints yet"
