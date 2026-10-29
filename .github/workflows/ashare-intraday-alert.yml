@@ -1,0 +1,98 @@
+name: ashare-intraday-alert
+
+# Intraday heads-up for all 126 qualified A-share symbols, aimed at the 12:30
+# CST lunch break (last tick then is the 11:30 morning close).
+#
+# THE SCHEDULING PROBLEM, AND HOW THIS FILE WORKS AROUND IT
+# ---------------------------------------------------------
+# Scheduled workflows in this repository run consistently late — measured with
+# src/_gap_crondelay.py, the single-slot US job (cron 23:00 UTC) landed +131 to
+# +185 minutes late on every one of the last eight weekdays. Taken literally,
+# `cron: '30 4'` (12:30 CST) would therefore fire between 14:30 and 17:30 CST,
+# i.e. AFTER the 15:00 close, and would silently turn into a second post-close
+# job issuing "intraday" alerts computed from the final bar. That is worse than
+# no alert at all.
+#
+# So the slots are set EARLY — nominal 09:30 and 11:30 CST — so the observed
+# 2-4h delivery delay lands the run somewhere inside the session, and the script
+# itself enforces the window (11:30-15:00 CST), optionally sleeping towards
+# 12:29 CST when it arrives early. Anything delivered after the close does
+# nothing. See the docstring in ashare_intraday_alert.py for the trade-off.
+#
+# Both slots are listed because the delay is heavy-tailed: whichever one lands
+# inside the session first does the work, and the other becomes a cheap no-op
+# guarded by per-(symbol, date, state) keys in the state file.
+on:
+  schedule:
+    # 01:30 and 03:30 UTC = 09:30 and 11:30 CST
+    - cron: '30 1,3 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the DMs without posting to Slack'
+        required: false
+        type: boolean
+        default: false
+      any_time:
+        description: 'Ignore the 11:30-15:00 CST trading window (testing only)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ashare-intraday-alert
+  cancel-in-progress: false
+
+jobs:
+  intraday:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write          # needed to commit the alert keys back
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Pull external workflow changes before running
+        # Four other jobs commit watermarks to this repository. Without this
+        # rebase the commit step at the end can be rejected.
+        run: git pull --rebase --autostash || git pull --rebase
+
+      - name: Run intraday alert
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_USER: ${{ secrets.SLACK_USER }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ "${{ github.event.inputs.any_time }}" = "true" ]; then
+            ARGS+=(--any-time)
+          fi
+          python ashare_intraday_alert.py ${ARGS[@]+"${ARGS[@]}"}
+
+      - name: Commit alert keys
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state/ashare_intraday_state.json
+          if git diff --staged --quiet; then
+            echo "no new alert keys — nothing to commit"
+          else
+            git commit -m "chore: record ashare intraday alert keys"
+            git pull --rebase --autostash || true
+            git push
+          fi
