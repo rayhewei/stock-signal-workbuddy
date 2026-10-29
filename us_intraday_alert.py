@@ -330,7 +330,7 @@ def save_state(st: dict) -> None:
 # ---------------------------------------------------------------------------
 # per-symbol work
 # ---------------------------------------------------------------------------
-def fetch_snapshot(sym: str, session_date: str) -> tuple[pd.DataFrame, str]:
+def fetch_snapshot(sym: str, session_date: str) -> tuple[pd.DataFrame, str, dict]:
     """
     Completed daily history plus today's provisional bar, and where it came from.
 
@@ -348,6 +348,9 @@ def fetch_snapshot(sym: str, session_date: str) -> tuple[pd.DataFrame, str]:
         hist.append(r)
     hist = [r for r in hist if r["close"] is not None]
 
+    diag = {"daily_tail": rows[-1]["date"] if rows else None,
+            "daily_has_today": today_row is not None,
+            "daily_today_complete": bool(today_row and today_row["complete"])}
     source = "none"
     prov = None
     if today_row is not None and today_row["complete"] and \
@@ -358,10 +361,12 @@ def fetch_snapshot(sym: str, session_date: str) -> tuple[pd.DataFrame, str]:
     if prov is None:
         try:
             agg = aggregate_5m(sym, session_date)
-        except Exception:                                   # noqa: BLE001
+            diag["agg_5m"] = "empty" if agg is None else f"{agg['n']} bars"
+        except Exception as e:                              # noqa: BLE001
             agg = None
+            diag["agg_5m"] = f"failed: {str(e)[:60]}"
         if agg is None:
-            return pd.DataFrame(hist), "none"
+            return pd.DataFrame(hist), "none", diag
         prov = {"date": session_date, "open": agg["open"], "high": agg["high"],
                 "low": agg["low"], "close": agg["close"],
                 "volume": agg["volume"], "complete": True}
@@ -371,21 +376,22 @@ def fetch_snapshot(sym: str, session_date: str) -> tuple[pd.DataFrame, str]:
     df = pd.DataFrame(hist)[["date", "open", "high", "low", "close", "volume"]]
     for col in ("open", "high", "low", "close", "volume"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
-    return df.reset_index(drop=True), source
+    return df.reset_index(drop=True), source, diag
 
 
 def inspect(sym: str, session_date: str) -> dict:
     out = dict(sym=sym, ok=False, skip=None)
     try:
-        df, source = fetch_snapshot(sym, session_date)
+        df, source, diag = fetch_snapshot(sym, session_date)
+        out["diag"] = diag
     except Exception as e:                                  # noqa: BLE001
         out["skip"] = f"fetch failed: {str(e)[:70]}"
         return out
     if source == "none" or len(df) < 60:
-        out["skip"] = "no provisional bar today"
+        out["skip"] = f"no provisional bar today ({diag})"
         return out
     if str(df["date"].iloc[-1]) != session_date:
-        out["skip"] = "no provisional bar today"
+        out["skip"] = f"no provisional bar today ({diag})"
         return out
     if float(df["volume"].iloc[-1] or 0) <= 0:
         out["skip"] = "today's bar has no prints yet"
