@@ -56,6 +56,10 @@ on:
         required: false
         type: boolean
         default: false
+      symbols:
+        description: 'Space-separated symbols instead of all 34 (testing only)'
+        required: false
+        default: ''
 
 concurrency:
   group: us-intraday-alert
@@ -100,6 +104,9 @@ jobs:
           fi
           if [ "${{ github.event.inputs.probe }}" = "true" ]; then
             ARGS+=(--probe)
+          fi
+          if [ -n "${{ github.event.inputs.symbols }}" ]; then
+            ARGS+=(--symbols ${{ github.event.inputs.symbols }})
           fi
           python us_intraday_alert.py ${ARGS[@]+"${ARGS[@]}"}
 
