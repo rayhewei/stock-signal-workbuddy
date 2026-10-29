@@ -118,6 +118,11 @@ USER_ENV = "SLACK_USER"
 DEFAULT_SLACK_USER = "rayhewei@gmail.com"
 SLACK_API = "https://slack.com/api/"
 MOVE_THRESHOLD = 0.15
+# The slow gates in these models look back 200-250 bars. Below that the path is
+# not the one that was verified out of sample, so such a fetch is ignored rather
+# than scored. Same guard as the daily job acquired for the same reason: Yahoo
+# started answering ATYR with two bars.
+MIN_BARS = int(os.environ.get("US_INTRADAY_MIN_BARS", "250"))
 
 WORKERS = int(os.environ.get("US_INTRADAY_WORKERS", "6"))
 # Longest wait towards the target we are willing to pay for, in runner minutes.
@@ -393,8 +398,8 @@ def inspect(sym: str, session_date: str) -> dict:
     if source == "none":
         out["skip"] = f"no provisional bar today ({diag})"
         return out
-    if len(df) < 60:
-        out["skip"] = f"too few bars to score: {len(df)} ({diag})"
+    if len(df) < MIN_BARS:
+        out["skip"] = f"too few bars to score: {len(df)} of {MIN_BARS} ({diag})"
         return out
     if str(df["date"].iloc[-1]) != session_date:
         out["skip"] = f"provisional bar is not today's ({diag})"

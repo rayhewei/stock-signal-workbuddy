@@ -82,6 +82,11 @@ TOKEN_ENV = "SLACK_BOT_TOKEN"          # xoxb-...
 USER_ENV = "SLACK_USER"                # U.../W... id, or an email address
 DEFAULT_SLACK_USER = "rayhewei@gmail.com"
 MOVE_THRESHOLD = 0.15
+# Below this many bars the rolling windows (slow gates are 200-250 bars) cannot
+# be trusted, so the run ignores the fetch instead of scoring it. This is a data
+# guard, not a strategy change: nothing about the emitted signals differs while
+# the history is intact. Added after Yahoo began answering ATYR with 2 bars.
+MIN_BARS = int(os.environ.get("MONITOR_MIN_BARS", "250"))
 SLACK_API = "https://slack.com/api/"
 
 # errors that will not fix themselves — retrying them just wastes a run
@@ -409,6 +414,12 @@ def main():
         except Exception as e:                        # noqa: BLE001
             # do NOT advance this symbol's watermark: its events must not be lost
             print(f"{sym}: FETCH FAILED {e} (watermark left at {wm.get(sym)})")
+            continue
+        if len(df) < MIN_BARS:
+            # e.g. ATYR, whose feed collapsed to two bars: scoring that would
+            # emit noise and burn the watermark, losing whatever printed later
+            print(f"{sym}: only {len(df)} bars returned (need {MIN_BARS}) — "
+                  f"ignoring this fetch, watermark left at {wm.get(sym)}")
             continue
         s = strategy.build_state(df, sym)
         evs = find_events(df, s, None if a.backfill else wm.get(sym),
