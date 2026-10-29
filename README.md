@@ -1031,3 +1031,175 @@ Note how many `Seg = 1` rows there are: with a single completed segment,
 `null_p` cannot go below 0.500 no matter how good the rule looks. That is the
 whole reason this batch should be read as "mechanically compliant" rather than
 "validated".
+
+
+---
+
+# Part V — A-share INTRADAY alert (all 126 qualified symbols)
+--------------------------------------------------------------------------------
+
+## ⚠️ This part breaks one rule by design — read it twice
+--------------------------------------------------------------------------------
+
+Parts I–IV all wait for the closing print. That is not pedantry: a daily-bar state
+machine answers one question, "given completed bars, what is the state?", and its
+entry/exit price *is* the close of the bar on which a leg starts or ends. That
+number does not exist until 15:00 CST.
+
+This job deliberately looks at the bar the exchange is still building. So:
+
+**An intraday alert answers "if the session ended right now, would the strategy
+print a new state?" — and nothing more.** It is not a signal, it is not confirmed,
+and it can be entirely invalidated by the afternoon session. The authoritative
+signal remains Part II/III/IV's post-close job. Every message says so.
+
+Known failure mode: a state can cross at 12:30 and cross back before 15:00, so you
+will occasionally see an intraday alert that the daily job never confirms. That is
+expected, not a bug — it is the price of seeing anything before the close.
+
+## What it monitors
+--------------------------------------------------------------------------------
+
+All 126 deployed A-share symbols in one job, i.e.
+
+| batch | turnover ranks | symbols |
+|---|---|---:|
+| Part II | 1–500 | 38 |
+| Part III | 501–1000 | 40 |
+| Part IV | 1001–2000 | 48 |
+| **total** | | **126** |
+
+One run takes about **45 seconds** for all 126 (measured: 2026-10-29, 126 symbols
+fetched from the GitHub-hosted runner, 44 s wall clock).
+
+## How it decides
+--------------------------------------------------------------------------------
+
+```
+history                    = daily bars from 2021-09-30 to now, from Tencent (qfq)
+                             (during the session the last row is TODAY's bar,
+                              still being written — call it PROVISIONAL)
+
+base state  = build_state(history WITHOUT today's row)      completed bars
+live state  = build_state(history WITH    today's row)      provisional bar
+
+alert iff   base state != live state
+```
+
+That is exactly "today would have produced a state change". It reuses each frozen
+strategy module's own `build_state`, so nothing about the strategies changed; only
+the last input bar did.
+
+Because the strategies are causal, `build_state` on the full series gives the
+completed-bars answer at index `-2` for free — no second pass needed.
+
+Each alert also carries a recomputed **invalidation level**: the price at which,
+had today's whole bar sat there, the alert would not exist. It is a precise
+counterfactual about a flat synthetic bar, not a forecast; the real session will
+take a path the scan does not model. Read it as "how tight is this call".
+
+## Isolation from the daily jobs
+--------------------------------------------------------------------------------
+
+This was the main design constraint. An intraday job that shares bookkeeping with a
+post-close job would corrupt it (a watermark written from a partial bar silently
+swallows that day's close). Therefore:
+
+* it reads the three strategy modules but writes nothing they own;
+* it has its own state file, `state/ashare_intraday_state.json`, keyed
+  `symbol|date|kind|direction` so one symbol alerts at most once per day per event;
+* it has its own workflow file and its own `concurrency.group`;
+* verified empirically: after a real run, the only changed file on `main` was
+  `state/ashare_intraday_state.json` — none of the four daily watermarks moved.
+
+## Schedule, and why the cron looks "too early"
+--------------------------------------------------------------------------------
+
+```
+cron: '30 1,3 * * 1-5'      # 01:30 and 03:30 UTC = 09:30 and 11:30 CST nominal
+```
+
+Scheduled workflows in this repository are consistently late. Measured with
+`src/_gap_crondelay.py`, the single-slot US job (`cron: 0 23`) landed **+131 to
++185 minutes** late on each of the last eight weekdays. Taken literally, a
+`cron: 30 4` (12:30 CST) would therefore fire between 14:30 and 17:30 CST — after
+the 15:00 close — and would quietly become a second post-close job stamping
+"intraday" onto final-bar readings. That is worse than no alert.
+
+So the slots are set early, the delay lands inside the session, and the script
+enforces its own guardrails:
+
+| written where | rule |
+|---|---|
+| `SAMPLE_WINDOW` | alert only between **11:30 and 15:00 CST**; anything delivered after the close does nothing |
+| `sleep_towards_target()` | if it arrives before 12:29 CST it waits, capped by `INTRADAY_MAX_SLEEP_MIN` (default 90) |
+| message footer | every DM carries the **actual** sample time |
+
+**Honest limitation.** The delay has a heavy tail (up to ~8h observed), so no
+pure-cron scheme hits 12:30 CST with certainty. On a day when both slots land after
+the close, there is simply no intraday alert — degraded, not wrong, because the
+post-close jobs still cover it. If you need a guaranteed 12:30, trigger this
+workflow with `workflow_dispatch` from an external cron: `dispatch` fires
+immediately where `schedule` does not, and nothing in the script needs to change.
+
+## Verification done before it was switched on
+--------------------------------------------------------------------------------
+
+The predicate was validated against reality rather than assumed. Taking the six
+real transitions that occurred in 2026-10-12 .. 2026-10-19 (established earlier
+with `--backfill 6`) and asking the base-vs-live comparison to reproduce them
+across **all 126 symbols × 6 dates (750 checks)**:
+
+```
+predicted:  10-12 SZ002008 · 10-14 SH600726, SZ301123 · 10-15 SH605196
+            10-19 SZ002552, SH603800
+detected:   exactly those six
+result:     MATCH — 6/6 recovered, 0 false positives
+```
+
+Then end-to-end in Actions on 2026-10-29:
+
+* dry dispatch — 126/126 symbols fetched a live bar from the US runner, 0 alerts;
+* real dispatch — 126/126 scanned, **1 alert detected and delivered** (see below);
+* only `state/ashare_intraday_state.json` changed on `main`.
+
+```
+🔻 *[A股盘中预警 · 未收盘] 大族数控 SZ301200 — BEARISH trend STARTED*
+• 标的 Symbol: *大族数控 SZ301200*
+• 方向 Direction: *BEARISH*（空头）
+• 触发日 Trigger date: *2026-10-29*（今日，未收盘）
+• 触发价 Price now (前复权): 150.47
+• 今日变动 vs 昨收: -4.21%
+• 模型 Model: `donch|n100|t5.0`
+• 失效边界 Invalidation: 反算显示今日若收在 *151.22* 及以上（现价 150.47），该信号不成立
+• 采样时间 Sample: *2026-10-29 09:42 CST* · 盘中快照（未收盘）
+_⚠️ 盘中未收盘，尾盘可能反复；**以收盘后每日作业的确认信号为准**。_
+```
+
+(Sampled at 09:42 because the dispatch was manual; scheduled runs land midday.)
+
+Two things worth noticing in that example. The invalidation level is **0.5% away**
+from the live price — this call is razor thin, exactly the situation the level
+exists to make visible. And whether it survives to the close is unknowable at
+09:42; the post-close jobs decide that.
+
+## Running locally
+--------------------------------------------------------------------------------
+
+```bash
+python ashare_intraday_alert.py                  # window enforced, posts to Slack
+python ashare_intraday_alert.py --dry-run        # print the DMs, post nothing
+python ashare_intraday_alert.py --status         # base vs live state per symbol
+python ashare_intraday_alert.py --any-time       # ignore the window (testing only)
+```
+
+Outside 11:30–15:00 CST the script exits without alerting, so running it locally in
+the evening does nothing unless you pass `--any-time`.
+
+| variable | default | meaning |
+|---|---|---|
+| `SLACK_BOT_TOKEN` | — | required to post |
+| `SLACK_USER` | `rayhewei@gmail.com` | `U...` id or email |
+| `CN_HISTORY_START` | `2021-09-30` | must match research window exactly |
+| `INTRADAY_WORKERS` | `6` | concurrent symbol fetches |
+| `INTRADAY_MAX_SLEEP_MIN` | `90` | max wait towards 12:29 CST |

@@ -390,7 +390,7 @@ def render(sym: str, e: dict, spec: str, sample_at: str, flip,
         relation = "及以上" if direction > 0 else "及以下"
         lines.append(f"• 失效边界 Invalidation: 反算显示今日若收在 *{px:.2f}* "
                      f"{relation}（现价 {e['exit_px']:.2f}），该信号不成立")
-    lines.append(f"• 采样时间 Sample: *{sample_at} CST* · 12:30 盘中快照")
+    lines.append(f"• 采样时间 Sample: *{sample_at} CST* · 盘中快照（未收盘）")
     lines.append("_⚠️ 盘中未收盘，尾盘可能反复；**以收盘后每日作业的确认信号为准**。_")
     return {"text": "\n".join(lines)}
 
