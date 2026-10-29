@@ -93,6 +93,7 @@ jobs:
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           SLACK_USER: ${{ secrets.SLACK_USER }}
+          SYMBOLS: ${{ github.event.inputs.symbols }}
         run: |
           set -euo pipefail
           ARGS=()
@@ -105,8 +106,11 @@ jobs:
           if [ "${{ github.event.inputs.probe }}" = "true" ]; then
             ARGS+=(--probe)
           fi
-          if [ -n "${{ github.event.inputs.symbols }}" ]; then
-            ARGS+=(--symbols ${{ github.event.inputs.symbols }})
+          # split on whitespace in the shell rather than interpolating a
+          # dispatch input straight into the command line
+          if [ -n "${SYMBOLS:-}" ]; then
+            read -r -a wanted <<< "$SYMBOLS"
+            ARGS+=(--symbols "${wanted[@]}")
           fi
           python us_intraday_alert.py ${ARGS[@]+"${ARGS[@]}"}
 
