@@ -1,6 +1,11 @@
 {
-  "asserted": {},
-  "last_sample": null,
-  "slack": {},
-  "updated_utc": null
+  "asserted": {
+    "SZ301200|2026-10-29|START|BEARISH": "2026-10-29 09:42"
+  },
+  "last_sample": "2026-10-29 09:42",
+  "slack": {
+    "dm_channel": "D0C3VGCJNH2",
+    "user_id": "U057TNKNXPW"
+  },
+  "updated_utc": "2026-10-29T01:42:41Z"
 }
