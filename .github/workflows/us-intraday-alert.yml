@@ -1,0 +1,119 @@
+name: us-intraday-alert
+
+# Intraday heads-up for all 34 qualified US symbols, aimed at one hour before the
+# cash-equity close - 15:00 New York on a normal day, earlier on a half day, since
+# the script takes the session schedule from the quote payload rather than
+# hardcoding a clock time.
+#
+# THE SCHEDULING PROBLEM, AND HOW THIS FILE WORKS AROUND IT
+# ---------------------------------------------------------
+# Scheduled workflows in this repository run consistently late. Measured with
+# src/_gap_crondelay.py, the single-slot daily job (cron 23:00 UTC) landed +131 to
+# +185 minutes late on every one of the last eight weekdays, and the A-share jobs
+# show a heavier tail. Because New York moves off daylight saving on the first
+# Sunday of November while cron does not follow anything, the usable landing
+# interval differs by regime:
+#
+#   EDT: close 20:00 UTC, target 19:00 UTC, usable landing 18:30-20:00
+#   EST: close 21:00 UTC, target 20:00 UTC, usable landing 19:30-21:00
+#
+# These three slots place coverage across delivery delays of roughly 30 to 300
+# minutes in both regimes, so that at least one of them lands inside the session
+# on any given day:
+#
+#   15:00 UTC  covers delays 180-300 min in EDT, 270-360 in EST
+#   16:30 UTC  covers delays 120-210 min in EDT, 180-270 in EST
+#   18:00 UTC  covers delays  30-120 min in EDT,  90-180 in EST
+#
+# Anything that lands while there is still time sleeps towards "close minus one
+# hour", capped at 30 minutes (INTRADAY_MAX_SLEEP_MIN) because sleeping on a
+# runner is the expensive part; anything that lands further out, or after the
+# close, exits in seconds. Whichever slot does the work, the others become cheap
+# no-ops thanks to the per-(symbol, session, state) keys in the state file. A day
+# on which every slot misses produces no intraday alert at all - degraded, not
+# wrong, because the post-close job still covers it. See the docstring in
+# us_intraday_alert.py for the trade-off, and for the workflow_dispatch route to
+# a guaranteed 15:00 ET sample.
+on:
+  schedule:
+    - cron: '0 15 * * 1-5'
+    - cron: '30 16 * * 1-5'
+    - cron: '0 18 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the DMs without posting to Slack'
+        required: false
+        type: boolean
+        default: false
+      any_time:
+        description: 'Ignore the sampling window (testing only)'
+        required: false
+        type: boolean
+        default: false
+      probe:
+        description: 'Show how today’s provisional bar is built and cross-check it'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: us-intraday-alert
+  cancel-in-progress: false
+
+jobs:
+  intraday:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write          # needed to commit the alert keys back
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Pull external workflow changes before running
+        # Five other jobs commit watermarks to this repository. Without this
+        # rebase the commit step at the end can be rejected.
+        run: git pull --rebase --autostash || git pull --rebase
+
+      - name: Run intraday alert
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_USER: ${{ secrets.SLACK_USER }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ "${{ github.event.inputs.any_time }}" = "true" ]; then
+            ARGS+=(--any-time)
+          fi
+          if [ "${{ github.event.inputs.probe }}" = "true" ]; then
+            ARGS+=(--probe)
+          fi
+          python us_intraday_alert.py ${ARGS[@]+"${ARGS[@]}"}
+
+      - name: Commit alert keys
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state/us_intraday_state.json
+          if git diff --staged --quiet; then
+            echo "no new alert keys — nothing to commit"
+          else
+            git commit -m "chore: record us intraday alert keys"
+            git pull --rebase --autostash || true
+            git push
+          fi
