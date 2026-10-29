@@ -1203,3 +1203,211 @@ the evening does nothing unless you pass `--any-time`.
 | `CN_HISTORY_START` | `2021-09-30` | must match research window exactly |
 | `INTRADAY_WORKERS` | `6` | concurrent symbol fetches |
 | `INTRADAY_MAX_SLEEP_MIN` | `90` | max wait towards 12:29 CST |
+
+
+---
+
+# Part VI — US intraday alert (15:00 ET)
+
+The mirror image of Part V for the 34 qualified US symbols in `strategy.py`: one
+hour before the New York close, each symbol's still-forming bar is run through its
+frozen model and a Slack DM goes out if the answer differs from the one the
+completed bars give. Same four parts, so skim Part V for the reasoning — what
+follows is what is actually different.
+
+## What it monitors
+--------------------------------------------------------------------------------
+
+All **34** symbols of Part I (`strategy.py`), in one job. One scan takes about
+**1 second** (measured 2026-10-29 from the GitHub-hosted runner: 34 symbols, daily
+series plus a 5-minute fallback where needed).
+
+## How a "new trend" is decided
+--------------------------------------------------------------------------------
+
+Identical predicate to Part V:
+
+```
+alert iff   build_state(history WITHOUT today's bar)[-1]
+              !=
+            build_state(history WITH    today's bar)[-1]
+```
+
+`strategy.build_state` is imported read-only, so the emitted buy/sell logic is the
+one that was frozen and tested out of sample. Only the last input bar is new.
+
+**The one thing that is genuinely harder here** is building today's bar. Yahoo
+sometimes publishes the in-progress daily row and sometimes only a null
+placeholder, and unlike Tencent it gives no guarantee either way. The bar is
+therefore assembled from whichever of two sources is sound:
+
+| order | source | what it is |
+|---|---|---|
+| 1 | `daily-row` | today's row in the daily series, when it is already filled in |
+| 2 | `5m-agg` | today's 5-minute prints aggregated: open = first print, high/low = session extremes so far, close = latest print, volume = sum |
+
+The second source matters because these models consume **high/low**, not just a
+last price — ATR, ADX and the structure blocks all read them. Using only a
+spot price would silently feed every indicator a degenerate bar.
+
+## Session-aware timing (why there is no hardcoded 15:00)
+--------------------------------------------------------------------------------
+
+The target is derived from the exchange schedule in the quote payload, not from a
+constant:
+
+```
+target = regular close - 60 minutes
+enter  = refuse once now >= regular close
+```
+
+So a half day (13:00 ET close) moves the sample to 12:00 ET by itself, and the
+message prints the real close rather than assuming one. If the payload describes
+some other session — which it does after hours and on holidays — the job falls back
+to an assumed 16:00 ET close and lets the data decide whether there is a session
+today: no prints today means no provisional bar means no alert.
+
+## Isolation from the daily job
+--------------------------------------------------------------------------------
+
+Same constraint, same shape of answer:
+
+* `strategy.py` is imported, never written;
+* own state file `state/us_intraday_state.json`, keyed
+  `symbol|session|kind|direction`, so one symbol alerts at most once per session
+  per event no matter how many slots fire;
+* own workflow, own `concurrency.group`;
+* every run rebuilds the path from full history — nothing is cached, so no stored
+  position can drift from the frozen strategy.
+
+## Schedule, and why there are three slots
+--------------------------------------------------------------------------------
+
+```
+cron: '0 15 * * 1-5'      # 15:00 UTC
+cron: '30 16 * * 1-5'     # 16:30 UTC
+cron: '0 18 * * 1-5'      # 18:00 UTC
+```
+
+Two problems compound here. The scheduler runs late (measured **+131 to +185 min**
+on eight consecutive weekdays for this repo's daily US job), and cron is fixed to
+UTC while New York moves off daylight saving — so the target itself slides an hour
+against the schedule on the first Sunday of November:
+
+| | regular close | target | landing window that can still sample |
+|---|---|---|---|
+| EDT | 20:00 UTC | 19:00 UTC | 18:30–20:00 UTC |
+| EST | 21:00 UTC | 20:00 UTC | 19:30–21:00 UTC |
+
+Each slot covers a 90-minute window of delivery delay (anything earlier than that
+exits rather than sleeping, because sleeping on a runner is the expensive part —
+`US_INTRADAY_MAX_SLEEP_MIN`, default 30, is the cap). Three slots cover roughly
+delays of 30 to 300 minutes in both regimes:
+
+| slot (UTC) | EDT covers | EST covers |
+|---|---|---|
+| 15:00 | 180–300 min | 270–360 min |
+| 16:30 | 120–210 min | 180–270 min |
+| 18:00 | 30–120 min | 90–180 min |
+
+Anything that lands after the close refuses to sample and exits in seconds. Every
+message states the time it was actually sampled. Same honest limitation as Part V:
+the delay has a heavy tail, so a day exists where all three slots miss and there is
+no intraday alert — degraded, not wrong, because the post-close job still covers
+it. A guaranteed 15:00 ET needs `workflow_dispatch` from an external cron.
+
+## Verification done before it was switched on
+--------------------------------------------------------------------------------
+
+**1. The predicate, against real history.** `src/_us_intraday_test.py` replays the
+last 150 sessions of every one of the 34 symbols, treating each finished session in
+turn as if it were today, and compares what the predicate says against what the
+strategy actually did:
+
+```
+checks: 5100   true alerts 13   false positives 0   missed 0   quiet 5087
+```
+
+Every real transition was caught; nothing else fired. As a second signal the test
+reports, for each flagged session, how far the close would have had to move for the
+alert to vanish — from 0.05% (noise-thin) to more than 3% (solid). That spread is
+why every alert carries its own invalidation level.
+
+**2. The data plumbing, from the runner.** Yahoo answers this workstation with
+403, so it was probed where it will actually be used. Findings on 2026-10-28, a
+completed session:
+
+* the daily series does contain that session's row, complete;
+* reconstructing the same session from its 5-minute prints reproduces it — with
+  **max relative difference 1.5e-3 to 4.4e-3** across symbols when cross-checked
+  against already-finalised sessions. Small, but not zero: the intraday tape misses
+  some off-exchange prints, so a `5m-agg` high/low can sit slightly inside the
+  official range. Worth knowing, immaterial next to how far these models move
+  before they flip (see the stability figures above), and it only applies to the
+  fallback route.
+
+**3. End-to-end.** A dry dispatch walked all 34 symbols: session resolved from the
+exchange schedule to 16:00 ET, target 15:00 ET, 33 with a live bar, 1 explained
+skip (below), 0 alerts — which was correct, since the last completed session had no
+transitions.
+
+**4. The messages themselves**, rendered offline for both shapes and both edge
+cases (`src/_us_render_test.py`), including the two failures that are easy to get
+wrong: no invalidation level found, and no previous close known.
+
+```
+🔻 *[US intraday alert · UNCONFIRMED] NVDA — BEARISH trend STARTED*
+• Symbol: *NVDA*
+• Direction: *BEARISH*
+• Session: *2026-10-29* (still trading)
+• Price now: 150.47
+• Move vs last confirmed close: -4.21%
+• Model: `gate_ratio|n200|d0|b0.02`
+• Invalidation: recomputing today at *151.22* or above (now 150.47) makes this alert disappear
+• Sampled: *2026-10-29 15:00 ET* — regular close 16:00 ET, target 60 min before it
+_⚠️ Sampled before the close — the last hour can flip it back. **The post-close job remains authoritative.**_
+```
+
+Not yet exercised on live data: whether Yahoo publishes today's *daily* row during
+the session (the 5-minute route covers it if not, which is why it exists), and a
+real Slack delivery from this specific job — though the Slack helpers are the same
+ones the A-share job delivered through on 2026-10-29, with the same secrets.
+
+## Known symbol-level issue: ATYR
+--------------------------------------------------------------------------------
+
+During verification Yahoo began answering **ATYR with two bars** — the stock
+trades near $0.13 after a long decline, and looks to be on its way off the
+exchange. Consequences and actions:
+
+* the daily job was scoring those two bars and advancing ATYR's watermark, which
+  reports nothing real and quietly discards whatever printed around the outage;
+* both jobs now require **≥ 250 bars** (the slow gates look back 200–250) and
+  otherwise ignore the fetch, leaving the watermark untouched. Nothing changed for
+  the other 33 symbols — while a history is intact the emitted signals are exactly
+  what they were;
+* ATYR will therefore produce no alerts until its history is real again. That is
+  deliberate: an alert computed from two bars is worse than no alert.
+
+## Running locally
+--------------------------------------------------------------------------------
+
+```bash
+python us_intraday_alert.py                       # window enforced, posts to Slack
+python us_intraday_alert.py --dry-run             # print the DMs, post nothing
+python us_intraday_alert.py --status              # base vs live state per symbol
+python us_intraday_alert.py --probe               # show how today's bar is built
+python us_intraday_alert.py --any-time            # ignore the window (testing)
+```
+
+Outside the session the script exits without alerting, so running it on a closed
+market does nothing unless you pass `--any-time`.
+
+| variable | default | meaning |
+|---|---|---|
+| `SLACK_BOT_TOKEN` | — | required to post |
+| `SLACK_USER` | `rayhewei@gmail.com` | `U...` id or email |
+| `US_INTRADAY_WORKERS` | `6` | concurrent symbol fetches |
+| `US_INTRADAY_MAX_SLEEP_MIN` | `30` | max wait towards the target |
+| `US_INTRADAY_LEAD_MIN` | `60` | minutes before the close to sample at |
+| `US_INTRADAY_MIN_BARS` | `250` | refuse to score a shorter history |

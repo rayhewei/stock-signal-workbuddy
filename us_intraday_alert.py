@@ -535,8 +535,8 @@ def render(sym: str, e: dict, spec: str, sample_at: str, flip,
         lines.append(f"• Invalidation: recomputing today at *{px:.2f}* "
                      f"{relation} (now {e['exit_px']:.2f}) makes this alert "
                      f"disappear")
-    lines.append(f"• Sampled: *{sample_at} ET* (target {close_at} ET minus "
-                 f"{LEAD_MIN:.0f} min)")
+    lines.append(f"• Sampled: *{sample_at} ET* — regular close {close_at} ET, "
+                 f"target {LEAD_MIN:.0f} min before it")
     lines.append("_⚠️ Sampled before the close — the last hour can flip it back. "
                  "**The post-close job remains authoritative.**_")
     return {"text": "\n".join(lines)}
