@@ -1411,3 +1411,96 @@ market does nothing unless you pass `--any-time`.
 | `US_INTRADAY_MAX_SLEEP_MIN` | `30` | max wait towards the target |
 | `US_INTRADAY_LEAD_MIN` | `60` | minutes before the close to sample at |
 | `US_INTRADAY_MIN_BARS` | `250` | refuse to score a shorter history |
+
+
+--------------------------------------------------------------------------------
+# Part VII — The ONE-MONTH book (11 symbols)
+
+Parts I-III monitor 34 US symbols selected against the **original** ground truth:
+a 15% move at any time. Under a stricter ground truth — a 15% move only counts if
+it is reachable within **21 trading bars** of the leg's start (one month) — a
+different and much smaller set survives the same pre-registered protocol. That
+set is deployed here as a separate book.
+
+| book | selection | symbols | files |
+|---|---|---|---|
+| anytime 15% | `batch-freeze-v1` | 34 | `strategy.py`, `monitor.py`, `state/state.json` |
+| one-month 15% | `mx-freeze-v1` (horizon 21) | 11 | `us_month_strategy.py`, `us_month_monitor.py`, `state/us_month_state.json` |
+
+The 11: `ASTS BUD FCX GEO GNRC HL LCID LRCX LUMN MU TWLO`.
+
+## Why a separate job instead of adding 11 rows to strategy.py
+
+The two books answer different questions, and the horizon lives in the *scoring*
+layer (which ZigZag legs are ground truth, and the exact null model), not in the
+state machine. Putting them in one file would mean one watermark, one Slack
+message template, and no way to tell a reader which criterion a signal belongs
+to. Separate files make the confusion impossible; the cost is ~200 lines of
+duplicated primitives, which is cheaper than a mislabelled alert.
+
+## What is and is not shared with Part I-III
+
+Shared, byte for byte: the feature blocks, the state machines, `rule_score`,
+`state_from_score`, and the state semantics (`+1` BULLISH, `-1` BEARISH, `0`
+NEUTRAL, computed causally from closes only). Verified per bar against
+`src/features.py`, `src/models.py` and `src/gate.py` — see
+`src/_usm_emit.py`, which also refuses to run if any config, tier or SHA-256 in
+`us_month_strategy.py` differs from the freeze records
+(`reports/batchmy_freeze.json`, `reports/batchmz_freeze.json`).
+
+Different: the label attached to a finished leg (below), the Slack template, the
+watermark, the workflow, the concurrency group, the schedule slot.
+
+## How a leg is judged
+
+Label is decided by the **best close inside the first 21 bars**, not by where the
+position eventually exited:
+
+| label | meaning |
+|---|---|
+| SUCCESS | a ±15% move happened within 21 bars, in the trade's direction |
+| FAILURE | a ±15% move happened within 21 bars, against the trade |
+| PARTIAL | no ±15% move inside 21 bars — the model held, the move did not come |
+
+A leg that made 30% over 60 bars is PARTIAL here. That is the point of the book:
+it reports whether a *monthly* trend appeared, not whether the position ended in
+the money. The END message therefore shows both numbers — the trade at exit and
+the one-month test — so the two can never be read as the same thing.
+
+## Slack message
+
+Every message carries the criterion explicitly, in the header and in its own
+line, so it can never be mistaken for an anytime-15% alert:
+
+```
+🔺 *BUD — BULLISH trend STARTED*  _ONE-MONTH BOOK · one-month 15%_
+• Symbol: *BUD*
+• Direction: *BULLISH*
+• Start date: *2026-01-12*
+• Entry price (close): 66.74
+• Watch: ±15% within *21 trading bars* of the start bar
+• Criterion: *15% price change within one month* (21 trading bars) — NOT the anytime-15% book
+• Model: `donch|n20|t5.0` · tier 2 · mx-freeze-v1
+```
+
+## Schedule
+
+`30 0 * * 2-6` UTC = 20:30 ET Mon-Fri (EDT) / 19:30 ET (EST), always after the
+16:00 ET close and offset from `trend-monitor`'s 23:00 UTC slot so the two jobs
+do not contend for the same rebase window. Measured cron delay in this repository
+is +2-3 h, which lands the run at ~02:30-04:00 UTC — still the same New York
+evening.
+
+`state/us_month_state.json` ships with an empty watermark map on purpose: a
+symbol with no watermark reports nothing on its first run and only records the
+latest bar, so switching the job on does not replay five weeks of history into
+Slack. Use `workflow_dispatch` with `backfill=60` to preview on purpose.
+
+## Running locally
+
+```bash
+python us_month_monitor.py                 # normal run
+python us_month_monitor.py --dry-run       # print the DMs, post nothing
+python us_month_monitor.py --backfill 60   # report the last 60 bars
+python us_month_monitor.py --status        # current state per symbol
+```
