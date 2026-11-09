@@ -1504,3 +1504,133 @@ python us_month_monitor.py --dry-run       # print the DMs, post nothing
 python us_month_monitor.py --backfill 60   # report the last 60 bars
 python us_month_monitor.py --status        # current state per symbol
 ```
+
+# Part VIII — The A-share ONE-MONTH book (57 symbols)
+
+Parts II–IV monitor 126 A-share symbols selected against the **original** ground
+truth: a 15% move at any time. Under the stricter ground truth — a 15% move only
+counts if it is reachable within **21 trading bars** of the leg's start (one
+month) — the 1,660-name union (cn + cn2 + cn3) re-screened to **57** names.
+They are deployed here as a fourth, separate A-share book.
+
+| book | selection | symbols | files |
+|---|---|---|---|
+| anytime 15%, 1–500 | `batch-freeze-v1` | 38 | `ashare_strategy.py`, `ashare_monitor.py`, `state/ashare_state.json` |
+| anytime 15%, 501–1000 | `batch-freeze-v1` | 40 | `ashare2_strategy.py`, `ashare2_monitor.py`, `state/ashare2_state.json` |
+| anytime 15%, 1001–2000 | `batch-freeze-v1` | 48 | `ashare3_strategy.py`, `ashare3_monitor.py`, `state/ashare3_state.json` |
+| **one-month 15%** | **`mx-freeze-v1` (horizon 21)** | **57** | **`ashare_month_strategy.py`, `ashare_month_monitor.py`, `state/ashare_month_state.json`** |
+
+The 57 (batch `cnm`, `reports/ASHARE_MONTH_QUALIFIED_cnm.csv`):
+
+```
+SH600103 SH600157 SH600183 SH600219 SH600360 SH600362 SH600415 SH600613 SH600838
+SH601218 SH601225 SH601595 SH603032 SH603171 SH603318 SH603353 SH603667 SH603669
+SH603990 SH688012 SH688020 SH688068 SH688090 SH688202 SH688256 SH688262 SH688308
+SH688368 SH688375 SZ000967 SZ001212 SZ001267 SZ002115 SZ002158 SZ002165 SZ002465
+SZ002703 SZ002730 SZ002759 SZ002787 SZ002792 SZ300042 SZ300065 SZ300069 SZ300163
+SZ300244 SZ300274 SZ300475 SZ300570 SZ300759 SZ300927 SZ301013 SZ301123 SZ301128
+SZ301306 SZ301321
+```
+
+Note this is a *different* set from the 126 names watched by Parts II–IV: 30 of
+the 57 also qualified under the old criterion, 27 are new, and most of the old
+126 are not here. Nothing is de-duplicated across books on purpose — a symbol can
+be in both if it passed both criteria, and the two messages carry different
+criteria so they cannot be confused.
+
+## Why a separate job instead of adding 57 rows to ashare3_strategy.py
+
+The horizon lives in the **scoring** layer (which ZigZag legs are ground truth,
+and the exact null model), not in the state machine. Sharing a module would mean
+sharing a watermark and a Slack template, and no way to tell a reader which
+criterion a signal belongs to. The cost is ~600 lines of duplicated primitives,
+which is cheaper than a mislabelled alert.
+
+## How a leg is judged
+
+Label is decided by the **best close inside the first 21 bars**, not by where the
+position eventually exited:
+
+| label | meaning |
+|---|---|
+| SUCCESS | a 15% move happened within 21 bars, in the trade's direction |
+| FAILURE | a 15% move happened within 21 bars, against the trade |
+| PARTIAL | no 15% move inside 21 bars — the model held, the move did not come |
+
+A leg that made 30% over 60 bars is PARTIAL here. That is the point of the book:
+it reports whether a *monthly* trend appeared, not whether the position ended in
+the money. The END message therefore shows both numbers — the trade at exit and
+the one-month test — so the two can never be read as the same thing. (Some
+`gate_*` configs hold a position for hundreds of bars; the END message then
+reports the 21-bar verdict for a leg that lasted far longer. That is the label
+the criterion defines, not a claim about the trade.)
+
+## Slack message
+
+Every message carries the criterion in the header and on its own line, in both
+languages, so it can never be mistaken for an anytime-15% alert:
+
+```
+🔺 *[A股] 翰博高新 SZ301321 — BULLISH 趋势启动 STARTED*  _A股·一个月 A-SHARE ONE-MONTH · 一个月内 15%_
+• 标的 Symbol: *翰博高新 SZ301321*
+• 方向 Direction: *BULLISH*（多头）
+• 起始日 Start date: *2026-08-04*
+• 入场价 Entry (close, 前复权): 32.95
+• 观察 Watch: ±15% within *21 trading bars* of the start bar
+• 口径 Criterion: *一个月内 15% 价格变动 / 15% price change within one month*（21 个交易日 / 21 trading bars）— 不是不限时间的 15% / NOT the anytime-15% book
+• 模型 Model: `B4_expansion|u0.35|e0.0` · tier 3 · mx-freeze-v1
+```
+
+An END message replaces the last-but-two line with the one-month verdict, e.g.
+`峰值 +15.9%，出现在窗口第 4 根 (≤21) → 一个月内 15% 成立 / YES`, or
+`21 根内没有 ±15%（最佳 +9.4%）→ 不构成月级趋势 / did not qualify`.
+
+## Schedule
+
+`0 16` and `0 19 * * 1-5` UTC. Shanghai/Shenzhen close at 15:00 CST = 07:00 UTC
+and China has no DST, so both slots are hours after the bar is final; with the
+measured +2–3 h cron delay in this repository they land ~18:00–19:00 and
+~21:00–22:00 UTC. Both are offset from every other job here (US 23:00, US
+intraday 15:00/16:30/18:00, A-share 01:30/03:30/09:00–14:00 UTC) so the
+commit-back steps do not contend for the same rebase window. The second slot is
+a free retry; with a watermark already at today's bar it finds nothing new and
+posts nothing.
+
+`state/ashare_month_state.json` ships with an empty watermark map on purpose: a
+symbol with no watermark reports nothing on its first run and only records the
+latest bar, so switching the job on does not replay months of history into
+Slack. Use `workflow_dispatch` with `backfill=60` to preview on purpose.
+
+## Verification done before it was switched on
+
+1. **Records** — `src/_cnm_emit.py` refuses to proceed unless every config,
+   tier and SHA-256 in `ashare_month_strategy.py` equals
+   `reports/batchcnm_freeze.json`, and the module carries `HORIZON = 21` /
+   `MOVE_THRESHOLD = 0.15`.
+2. **Parity, research harness** — for all 57 symbols the deployed
+   `build_state()` equals `batch_freeze.rebuild_state()` **bar for bar** on the
+   local snapshots (57/57 OK, 1,001–1,214 bars each).
+3. **Parity, live feed** — `src/_cnm_live_check.py` fetches the live Tencent
+   series exactly as the monitor does and compares the overlap with the
+   snapshot. **55/57 identical.** Two differ, both by the documented qfq
+   re-base (a dividend rescales the historical prefix, so the ratios that
+   straddle the ex-date move):
+   `SH600219` 1 bar (2023-05-22, +1 vs −1 flicker) and `SH600415` a contiguous
+   32-bar block (2026-07-09 → 08-2x, live NEUTRAL vs snapshot BEARISH). Both
+   paths agree again after the block, and both agree on the last bar. This is a
+   data-vintage property of forward-adjusted prices, identical for the three
+   other A-share jobs; it is not a code difference. Because the job never
+   replays bars older than its watermark, it starts clean.
+
+## Running locally
+
+```bash
+python ashare_month_monitor.py                  # normal run
+python ashare_month_monitor.py --dry-run        # print the DMs, post nothing
+python ashare_month_monitor.py --backfill 60    # report the last 60 bars
+python ashare_month_monitor.py --snapshot       # one summary DM, then seed watermarks
+python ashare_month_monitor.py --status         # current state per symbol
+python ../src/_cnm_emit.py                      # records + parity check
+python ../src/_cnm_live_check.py                # live feed vs snapshot
+```
+

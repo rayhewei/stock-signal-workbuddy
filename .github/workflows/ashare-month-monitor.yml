@@ -1,0 +1,129 @@
+name: ashare-month-monitor
+
+# Daily post-close monitor for the A-share ONE-MONTH book: the 57 symbols from
+# batch-cnm, i.e. the cn+cn2+cn3 union (1,660 names) re-screened with the
+# stricter ground truth where a 15% move only counts if it is reachable within
+# 21 trading bars. Separate from the three anytime-15% A-share jobs
+# (ashare/ashare2/ashare3): different state file, different concurrency group,
+# so no two books can advance each other's watermark.
+#
+# SCHEDULE
+# --------
+# Shanghai/Shenzhen close 15:00 CST = 07:00 UTC (no DST in China), so both slots
+# are comfortably after the close:
+#    16:00 UTC -> 00:00 CST (next day)     19:00 UTC -> 03:00 CST
+# Measured cron delay in this repository is +2-3 h (src/_gap_crondelay.py), so
+# the first slot really lands around 18:00-19:00 UTC, the second around
+# 21:00-22:00 UTC. Nothing is lost either way: the bar being scored is final
+# hours before either run.
+#
+# Both slots are deliberately offset from every other job here (US 23:00, US
+# intraday 15:00/16:30/18:00, A-share 01:30/03:30/09:00-14:00 UTC). Each job
+# commits its own watermark file back, so staying apart keeps the commit-back
+# steps from racing on one push; where they do overlap, the retry below rebases.
+#
+# Two slots rather than one because the scheduler routinely starts cron jobs an
+# hour or more late; the second slot is a free retry. It costs nothing when the
+# first already ran: the per-symbol watermark means a second run finds no new
+# bars and posts nothing.
+#
+# Chinese holidays need no special handling: on a holiday there is no new bar,
+# the watermark does not move, and when trading resumes every bar since the
+# watermark is replayed in one go, so nothing is missed - only delayed.
+on:
+  schedule:
+    - cron: '0 16 * * 1-5'
+    - cron: '0 19 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'normal (empty), snapshot, seed or status'
+        required: false
+        default: ''
+      backfill:
+        description: 'Report transitions inside the last N bars instead of using the watermark'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Print messages without posting to Slack'
+        required: false
+        type: boolean
+        default: false
+      symbols:
+        description: 'Space-separated symbols instead of all 57 (testing only)'
+        required: false
+        default: ''
+
+concurrency:
+  group: ashare-month-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write          # needed to commit the watermark back
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Pull external workflow changes before running
+        # Eight other jobs commit watermarks to this repository.
+        run: git pull --rebase --autostash || git pull --rebase
+
+      - name: Run monitor
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_USER: ${{ secrets.SLACK_USER }}
+          SYMBOLS: ${{ github.event.inputs.symbols }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          case "${{ github.event.inputs.mode }}" in
+            snapshot) ARGS+=(--snapshot) ;;
+            seed)     ARGS+=(--seed) ;;
+            status)   ARGS+=(--status) ;;
+          esac
+          if [ -n "${{ github.event.inputs.backfill }}" ]; then
+            ARGS+=(--backfill "${{ github.event.inputs.backfill }}")
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ -n "${SYMBOLS:-}" ]; then
+            read -r -a wanted <<< "$SYMBOLS"
+            ARGS+=(--symbols "${wanted[@]}")
+          fi
+          python ashare_month_monitor.py ${ARGS[@]+"${ARGS[@]}"}
+
+      - name: Commit watermark
+        if: github.event_name == 'schedule' || github.event.inputs.mode != 'status'
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state/ashare_month_state.json
+          if git diff --staged --quiet; then
+            echo "watermark unchanged — nothing to commit"
+            exit 0
+          fi
+          git commit -m "chore: advance ashare-month-monitor watermark"
+          # one of the other workflows may have pushed since checkout; retry
+          # instead of losing today's watermark (it would just re-send tomorrow)
+          for i in 1 2 3 4; do
+            if git push; then exit 0; fi
+            echo "push attempt $i failed — rebasing and retrying"
+            sleep $((i * 5))
+            git pull --rebase --no-edit
+          done
+          exit 1
