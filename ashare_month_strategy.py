@@ -3,10 +3,10 @@ FROZEN A-SHARE STRATEGIES - ONE-MONTH BOOK (deployment copy).
 
 Scope
 -----
-The 57 A-share symbols that passed the pre-registered OOS test under the
+The 58 A-share symbols that passed the pre-registered OOS test under the
 **one-month horizon**: a 15% move only counts as a trend if it is reachable
 within 21 trading bars of the leg's start pivot. Selection rule `mx-freeze-v1`
-(horizon 21); the freeze record is reports/batchcnm_freeze.json.
+(horizon 21); the freeze record is reports/batchcnb_freeze.json.
 
 This is a SEPARATE book from the three anytime-15% A-share jobs. It is fully independent of strategy.py (US) and of ashare_strategy.py / ashare2_strategy.py / ashare3_strategy.py (the three anytime-15% A-share books); nothing is shared between them, so none can break another.
 
@@ -23,13 +23,13 @@ What the horizon does and does not change
 It does NOT change the position path. HORIZON is a property of the *scoring*
 layer (which ZigZag legs count as ground truth, and the exact null model), not
 of the state machine, so build_state() below is bit-identical to the research
-harness's state for the same config - verified bar by bar for all 57 symbols
+harness's state for the same config - verified bar by bar for all 58 symbols
 against batch_freeze.rebuild_state() on the local snapshots (src/_cnm_emit.py).
 What it DOES change is the label attached to a finished leg: a leg that took
 more than `horizon` bars to reach 15% is "no 15% in 21 bars", not "SUCCESS".
 
 DO NOT EDIT THESE DEFINITIONS. Each frozen configuration is identified by the
-SHA-256 recorded in reports/batchcnm_freeze.json. Changing anything here changes the emitted
+SHA-256 recorded in reports/batchcnb_freeze.json. Changing anything here changes the emitted
 signal and invalidates the out-of-sample test that was run against it.
 
 Semantics (identical to the research harness):
@@ -40,8 +40,8 @@ Semantics (identical to the research harness):
 
 Contents
 --------
-  57 entries, all from the A-share one-month batch (batchcnm: the cn+cn2+cn3 union of 1,660 names re-screened with a 21-bar horizon; 57 qualified), generated from
-  reports/batchcnm_freeze.json. Rule version: mx-freeze-v1 (horizon 21).
+  58 entries, all from the A-share one-month batch (batchcnb: the cn+cn2+cn3 union of 1,660 names re-screened with a 21-bar horizon; 58 qualified), generated from
+  reports/batchcnb_freeze.json. Rule version: mx-freeze-v1 (horizon 21).
 
 Strategy kinds present here:
   "rule"     weighted sum of causally normalised features -> hysteresis thresholds
@@ -263,6 +263,14 @@ FROZEN = {
         "exit_band": 0.0,
         "tier": 2,
         "sha256": "3cd3d5c1f92d6d1e44c561a0c10bf45cfe0174b47c1f805cd528655d113f66f4",
+    },
+    "SH603618": {
+        "kind": "donch",
+        "spec": "donch|n100|t3.0",
+        "entry_n": 100,
+        "atr_mult": 3.0,
+        "tier": 2,
+        "sha256": "2cd7a732d4437076dc803d86603b1229624eb7883f6ce51d24e2ef2fff4b58c3",
     },
     "SH603667": {
         "kind": "rule",
@@ -771,6 +779,7 @@ NAMES = {
         "SH603171": "税友股份",
         "SH603318": "水发燃气",
         "SH603353": "和顺石油",
+        "SH603618": "杭电股份",
         "SH603667": "五洲新春",
         "SH603669": "灵康药业",
         "SH603990": "麦迪科技",

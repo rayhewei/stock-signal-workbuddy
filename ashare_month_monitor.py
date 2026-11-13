@@ -88,6 +88,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ashare_month_strategy as strategy  # noqa: E402
+import earnings                          # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_PATH = os.path.join(HERE, "state", "ashare_month_state.json")
@@ -323,6 +324,11 @@ def render(sym: str, e: dict) -> dict:
     note = (f"• 口径 Criterion: *一个月内 15% 价格变动 / 15% price change within "
             f"one month*（{HORIZON} 个交易日 / {HORIZON} trading bars）— "
             f"不是不限时间的 15% / NOT the anytime-15% book")
+    if earnings.enabled():
+        note += ("\n• 财报静默 Earnings blackout: 财报披露日不新开仓，次日 T+1 恢复 / "
+                 "no new entry on the bar that prices a disclosure, entry resumes "
+                 "at T+1；老仓不强制平仓 / open positions are NOT force-closed；"
+                 "跨财报的 15% 照样算 / a 15% move spanning earnings still counts")
     model = f"• 模型 Model: `{cfg['spec']}` · tier {cfg.get('tier', '-')} · mx-freeze-v1"
     return {"text": f"{head}\n{body}\n{note}\n{model}"}
 
@@ -493,6 +499,9 @@ def main() -> int:
     ap.add_argument("--status", action="store_true",
                     help="print the current state of every symbol")
     ap.add_argument("--symbols", nargs="*", default=None)
+    ap.add_argument("--earn-days", type=int, default=15,
+                    help="how far back to pull scheduled disclosure dates "
+                         "(only bars inside this window can be blocked)")
     a = ap.parse_args()
 
     syms = a.symbols or strategy.SYMBOLS
@@ -501,6 +510,17 @@ def main() -> int:
     user_ref = (os.environ.get(USER_ENV, "").strip() or DEFAULT_SLACK_USER)
 
     data = {}                       # sym -> (df, state)
+    rel = {}
+    if earnings.enabled():
+        try:
+            rel = earnings.releases("cn", days=a.earn_days)
+            print(f"[earnings] {len(rel)} tickers with a scheduled disclosure "
+                  f"in the last {a.earn_days} days")
+        except Exception as e:                            # noqa: BLE001
+            print(f"[earnings] release feed failed ({str(e)[:90]}) - "
+                  f"running WITHOUT the blackout", file=sys.stderr)
+            rel = {}
+    n_blocked = 0
     for sym in syms:
         try:
             df = fetch(sym)
@@ -511,7 +531,12 @@ def main() -> int:
             print(f"{sym}: only {len(df)} bars returned (need {MIN_BARS}) - "
                   f"ignoring this fetch")
             continue
-        data[sym] = (df, strategy.build_state(df, sym))
+        path = strategy.build_state(df, sym)
+        path_b = earnings.apply_blackout(path, df["date"].tolist(), rel.get(sym, []))
+        n_blocked += sum(1 for x, y in zip(path, path_b) if int(x) != int(y))
+        data[sym] = (df, np.asarray(path_b, dtype=path.dtype))
+    if rel:
+        print(f"[earnings] blackout deferred {n_blocked} bar(s) of state")
 
     if not data:
         print("!! no symbol could be fetched - nothing to do", file=sys.stderr)

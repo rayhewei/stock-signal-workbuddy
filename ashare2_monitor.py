@@ -87,6 +87,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ashare2_strategy as strategy  # noqa: E402
+import earnings                              # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_PATH = os.path.join(HERE, "state", "ashare2_state.json")
@@ -447,10 +448,20 @@ def main() -> int:
                     help="set every watermark to the latest bar, post nothing")
     ap.add_argument("--status", action="store_true",
                     help="print the current state of every symbol")
+    ap.add_argument("--earn-days", type=int, default=30,
+                    help="release-date lookback; only bars inside this window can be blocked")
     ap.add_argument("--symbols", nargs="*", default=None)
     a = ap.parse_args()
 
     syms = a.symbols or strategy.SYMBOLS
+    if earnings.enabled():
+        try:
+            rel = earnings.load("cn", a.earn_days)
+            print(f"[earnings] {len(rel)} tickers with a scheduled disclosure "
+                  f"in the last {a.earn_days} days")
+        except Exception as e:                            # noqa: BLE001
+            print(f"[earnings] release feed failed ({str(e)[:90]}) - "
+                  f"running WITHOUT the blackout", file=sys.stderr)
     st = load_state()
     token = os.environ.get(TOKEN_ENV, "").strip()
     user_ref = (os.environ.get(USER_ENV, "").strip() or DEFAULT_SLACK_USER)
@@ -462,7 +473,7 @@ def main() -> int:
         except Exception as e:                            # noqa: BLE001
             print(f"{sym}: FETCH FAILED {e}")
             continue
-        data[sym] = (df, strategy.build_state(df, sym))
+        data[sym] = (df, earnings.state_of(df, sym, strategy.build_state))
 
     if not data:
         print("!! no symbol could be fetched — nothing to do", file=sys.stderr)

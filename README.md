@@ -1505,12 +1505,13 @@ python us_month_monitor.py --backfill 60   # report the last 60 bars
 python us_month_monitor.py --status        # current state per symbol
 ```
 
-# Part VIII — The A-share ONE-MONTH book (57 symbols)
+# Part VIII — The A-share ONE-MONTH book (58 symbols)
 
 Parts II–IV monitor 126 A-share symbols selected against the **original** ground
 truth: a 15% move at any time. Under the stricter ground truth — a 15% move only
 counts if it is reachable within **21 trading bars** of the leg's start (one
-month) — the 1,660-name union (cn + cn2 + cn3) re-screened to **57** names.
+month) — the 1,660-name union (cn + cn2 + cn3) re-screened to **58** names
+(batch `cnb`, the same screen re-run with the earnings blackout — see Part IX).
 They are deployed here as a fourth, separate A-share book.
 
 | book | selection | symbols | files |
@@ -1518,27 +1519,28 @@ They are deployed here as a fourth, separate A-share book.
 | anytime 15%, 1–500 | `batch-freeze-v1` | 38 | `ashare_strategy.py`, `ashare_monitor.py`, `state/ashare_state.json` |
 | anytime 15%, 501–1000 | `batch-freeze-v1` | 40 | `ashare2_strategy.py`, `ashare2_monitor.py`, `state/ashare2_state.json` |
 | anytime 15%, 1001–2000 | `batch-freeze-v1` | 48 | `ashare3_strategy.py`, `ashare3_monitor.py`, `state/ashare3_state.json` |
-| **one-month 15%** | **`mx-freeze-v1` (horizon 21)** | **57** | **`ashare_month_strategy.py`, `ashare_month_monitor.py`, `state/ashare_month_state.json`** |
+| **one-month 15%** | **`mx-freeze-v1` (horizon 21)** | **58** | **`ashare_month_strategy.py`, `ashare_month_monitor.py`, `state/ashare_month_state.json`** |
 
-The 57 (batch `cnm`, `reports/ASHARE_MONTH_QUALIFIED_cnm.csv`):
+The 58 (batch `cnb`, `reports/ASHARE_MONTH_QUALIFIED_cnb.csv`; batch `cnm`,
+`reports/ASHARE_MONTH_QUALIFIED_cnm.csv`, is the same list without SH603618):
 
 ```
 SH600103 SH600157 SH600183 SH600219 SH600360 SH600362 SH600415 SH600613 SH600838
-SH601218 SH601225 SH601595 SH603032 SH603171 SH603318 SH603353 SH603667 SH603669
-SH603990 SH688012 SH688020 SH688068 SH688090 SH688202 SH688256 SH688262 SH688308
-SH688368 SH688375 SZ000967 SZ001212 SZ001267 SZ002115 SZ002158 SZ002165 SZ002465
-SZ002703 SZ002730 SZ002759 SZ002787 SZ002792 SZ300042 SZ300065 SZ300069 SZ300163
-SZ300244 SZ300274 SZ300475 SZ300570 SZ300759 SZ300927 SZ301013 SZ301123 SZ301128
-SZ301306 SZ301321
+SH601218 SH601225 SH601595 SH603032 SH603171 SH603318 SH603353 SH603618 SH603667
+SH603669 SH603990 SH688012 SH688020 SH688068 SH688090 SH688202 SH688256 SH688262
+SH688308 SH688368 SH688375 SZ000967 SZ001212 SZ001267 SZ002115 SZ002158 SZ002165
+SZ002465 SZ002703 SZ002730 SZ002759 SZ002787 SZ002792 SZ300042 SZ300065 SZ300069
+SZ300163 SZ300244 SZ300274 SZ300475 SZ300570 SZ300759 SZ300927 SZ300936 SZ301013
+SZ301123 SZ301128 SZ301306 SZ301321
 ```
 
-Note this is a *different* set from the 126 names watched by Parts II–IV: 30 of
-the 57 also qualified under the old criterion, 27 are new, and most of the old
+Note this is a *different* set from the 126 names watched by Parts II–IV: 31 of
+the 58 also qualified under the old criterion, 27 are new, and most of the old
 126 are not here. Nothing is de-duplicated across books on purpose — a symbol can
 be in both if it passed both criteria, and the two messages carry different
 criteria so they cannot be confused.
 
-## Why a separate job instead of adding 57 rows to ashare3_strategy.py
+## Why a separate job instead of adding 58 rows to ashare3_strategy.py
 
 The horizon lives in the **scoring** layer (which ZigZag legs are ground truth,
 and the exact null model), not in the state machine. Sharing a module would mean
@@ -1634,3 +1636,94 @@ python ../src/_cnm_emit.py                      # records + parity check
 python ../src/_cnm_live_check.py                # live feed vs snapshot
 ```
 
+
+---
+
+# Part IX — Earnings blackout (all six books)
+
+No book opens a position on the bar that prices an earnings release; the next
+bar is allowed again. An existing position is **not** force-closed, and a 15%
+move that spans a release still counts.
+
+| | |
+|---|---|
+| Rule | blocked bar = first trading bar strictly after the release date (both markets publish after the close) |
+| Entry | deferred exactly one bar; a would-be flip holds the old side one more bar |
+| Truth / scoring | untouched — a release date never changes the ground truth |
+| Switch | `EARN_BLACKOUT=0` restores the frozen behaviour exactly |
+| Code | `earnings.py` (deployment) ≡ `src/earn_blackout.py` (research) |
+
+## Which books enforce it
+
+| book | file | blackout |
+|---|---|---|
+| US one-month (11) | `us_month_monitor.py` | yes |
+| A-share one-month (58) | `ashare_month_monitor.py` | yes |
+| US anytime 15% (34) | `monitor.py` | yes |
+| A-share anytime 15% (38/40/48) | `ashare_monitor.py` / `ashare2_monitor.py` / `ashare3_monitor.py` | yes |
+| the two intraday alerts | `us_intraday_alert.py`, `ashare_intraday_alert.py` | no — they only report transitions of the anytime books on the current bar |
+
+Each monitor takes `--earn-days N` (A-share default 30, US default 400 and
+ignored beyond the feed's four quarters). The feed is fetched once per run;
+if it fails the run continues **without** the blackout and says so in the log —
+it never silently changes the book.
+
+## Feeds, and how far back they reach
+
+| market | source | coverage | per run |
+|---|---|---|---|
+| A-share | eastmoney `RPT_PUBLIC_BS_APPOIN`, batched by appointment-date window | 17–24 quarters per symbol, 1,660/1,660 | 1–9 requests |
+| US | Nasdaq `api/company/<sym>/earnings-surprise` | **last 4 quarters only** | 1 request per symbol |
+
+The US date-first calendar endpoint reaches 2021 but answers in 30–45 s per
+calendar date and rate-limits hard, so it is not usable in a daily job. The
+consequence is stated wherever it matters: the US blackout can only bind inside
+the last ~12 months, the A-share one covers the whole history.
+
+## Not blocked, by decision
+
+A-share **业绩预告** (pre-announcements) are **not** blocked — they arrive 2–8
+weeks before the report and are frequently intraday surprises. The rule covers
+the scheduled disclosure date only. Blocking pre-announcements would need a
+separate causal feed and a separate pre-registered batch; it was explicitly
+dropped on 2026-11-13 rather than half-implemented.
+
+## Re-frozen under the rule (2026-11-13)
+
+The books below were originally selected **without** the rule, so they were
+re-selected with it — new pre-registration, new search, one OOS read.
+
+| batch | judge | universe | qualified | E | ratio | vs the old book |
+|---|---|---:|---:|---:|---:|---|
+| `cnb` | mx (H=21), same as `cnm` | 1,660 A-share | **58** | 47.95 | 1.21 | 57 → 58, added SH603618; no qualified symbol changed config |
+| `nge` | mx (H=21), same as `mx/my/mz/me` | 526 US | **11** | 10.90 | 1.01 | identical set, so the US book is unchanged |
+
+Batch `ng` was **not** re-run: it used a different (direction-race) judge whose
+source was lost on 2026-11-06, and the reconstruction from its archived rows
+does not reproduce it exactly. It is not reused for any frozen batch.
+
+Tier 1 is empty in both — the twelfth consecutive batch. Neither ratio is
+distinguishable from chance (P = 0.087 and 0.528); the rule changed *which*
+names qualify, not whether the screen works.
+
+Reports: `reports/ASHARE_MONTH_TREND_CNB_2026-11-13.md`,
+`reports/US_MONTH_TREND_NGE_2026-11-13.md`, exposure measurement in
+`reports/EARNINGS_BLACKOUT_FEASIBILITY_2026-11-13.md`.
+
+## Verification actually run
+
+| check | result |
+|---|---|
+| blackout off reproduces the archive | A-share `cnm` 1,233 rows × 23 cols identical; US `mx` 1,233 rows × 23 cols identical |
+| A-share module records vs `cnb` freeze | 58/58 configs, tiers, SHA-256 — 0 problems |
+| A-share module vs research state path | 0 failures / 58, bar by bar |
+| deployment path vs tested path (`build_state` + blackout vs `mx_freeze.rebuild_state`) | 0 failures / 58 |
+| US deployed 11 vs `nge` freeze | same 11 symbols |
+
+## Local use
+
+```bash
+python earnings.py --market cn --days 12      # what the blackout would block today
+EARN_BLACKOUT=0 python ashare_month_monitor.py --dry-run --backfill 60
+python ashare_month_monitor.py --status --earn-days 250   # wide window for review
+```

@@ -68,6 +68,17 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import us_month_strategy as strategy  # noqa: E402
+import earnings                      # noqa: E402
+
+_REL: dict = {}
+
+
+def state_of(df, sym):
+    """Frozen state path with the earnings blackout applied (see earnings.py)."""
+    path = strategy.build_state(df, sym)
+    if not _REL:
+        return path
+    return earnings.apply_blackout(path, df["date"].tolist(), _REL.get(sym, []))
 
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "state", "us_month_state.json")
@@ -251,6 +262,11 @@ def render(sym: str, e: dict) -> dict:
 
     note = (f"• Criterion: *15% price change within one month* "
             f"({HORIZON} trading bars) — NOT the anytime-15% book")
+    if earnings.enabled():
+        note += ("\n• Earnings blackout: no new entry on an earnings-release "
+                 "bar; entry resumes the next bar (T+1). Open positions are "
+                 "NOT force-closed and a 15% move that spans earnings still "
+                 "counts. 财报日不新开仓，次日恢复；老仓不动。")
     model = f"• Model: `{cfg['spec']}` · tier {cfg['tier']} · mx-freeze-v1"
     return {"text": f"{head}\n{body}\n{note}\n{model}"}
 
@@ -352,9 +368,22 @@ def main():
                     help="report transitions inside the last N bars")
     ap.add_argument("--status", action="store_true", help="print current state only")
     ap.add_argument("--symbols", nargs="*", default=None)
+    ap.add_argument("--earn-days", type=int, default=400,
+                    help="how far back to pull earnings dates; only bars inside "
+                         "this window can be blocked")
     a = ap.parse_args()
 
     syms = a.symbols or strategy.SYMBOLS
+    if earnings.enabled():
+        try:
+            _REL.update(earnings.releases("us", days=a.earn_days,
+                                          symbols=syms))
+            print(f"[earnings] {len(_REL)} of {len(syms)} tickers have a report "
+                  f"date inside the last {a.earn_days} days")
+        except Exception as e:                            # noqa: BLE001
+            print(f"[earnings] release feed failed ({str(e)[:90]}) - running "
+                  f"WITHOUT the blackout", file=sys.stderr)
+
     st = load_state()
     token = os.environ.get(TOKEN_ENV, "").strip()
     user_ref = (os.environ.get(USER_ENV, "").strip() or DEFAULT_SLACK_USER)
@@ -362,7 +391,7 @@ def main():
     if a.status:
         for sym in syms:
             df = fetch(sym)
-            s = strategy.build_state(df, sym)
+            s = state_of(df, sym)
             cur, d = int(s[-1]), df["date"].iloc[-1]
             word = {1: "BULLISH", -1: "BEARISH", 0: "NEUTRAL"}[cur]
             j = len(s) - 1
@@ -411,7 +440,7 @@ def main():
             print(f"{sym}: only {len(df)} bars returned (need {MIN_BARS}) — "
                   f"ignoring this fetch, watermark left at {wm.get(sym)}")
             continue
-        s = strategy.build_state(df, sym)
+        s = state_of(df, sym)
         evs = find_events(df, s, None if a.backfill else wm.get(sym),
                           backfill=a.backfill)
         print(f"{sym:5s} bars={len(df):5d} last={df['date'].iloc[-1]} "
