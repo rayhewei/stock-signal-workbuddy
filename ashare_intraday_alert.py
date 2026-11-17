@@ -407,12 +407,12 @@ def render(sym: str, e: dict, spec: str, sample_at: str, flip,
 
     if e["kind"] == "START":
         body = (f"• 标的 Symbol: *{label(sym)}*\n"
-                f"• 方向 Direction: *{e['direction']}*（{'多头' if e['sign']==1 else '空头'}）\n"
+                f"• 趋势类型 Trend type: *{e['direction']}*（{'多头' if e['sign']==1 else '空头'}）\n"
                 f"• 触发日 Trigger date: *{e['date']}*（今日，未收盘）\n"
                 f"• 触发价 Price now (前复权): {e['entry_px']:.2f}{drift}")
     else:
         body = (f"• 标的 Symbol: *{label(sym)}*\n"
-                f"• 方向 Direction: *{e['direction']}*（{'多头' if e['sign']==1 else '空头'}）\n"
+                f"• 趋势类型 Trend type: *{e['direction']}*（{'多头' if e['sign']==1 else '空头'}）\n"
                 f"• 区间 Span: {e['start_date']} → *{e['date']}*（今日，未收盘）\n"
                 f"• 价格 Entry {e['entry_px']:.2f} → Now {e['exit_px']:.2f}\n"
                 f"• 涨跌 Move so far: {e['move_pct']:+.2f}% ({e['label']})\n"

@@ -385,7 +385,7 @@ def fast_slow_lines(sym: str, e: dict) -> str:
         mark = "✓" if b["pass"] else "✗"
         cats.append(f"{tag}{lab} {mark} *{b['s']}/{b['n']} = {b['rate'] * 100:.0f}%*")
     rate = " · ".join(cats)
-    return (f"\n• 观察档 Watch band: *{watch}* "
+    return (f"\n• 档位 Category: *{watch}* "
             f"（{e['thr'] * 100:.0f}% 在 {e['win']} 根内 / "
             f"{e['thr'] * 100:.0f}% within {e['win']} bars）\n"
             f"• 交易天数 Trading days: {days}\n"
@@ -403,7 +403,7 @@ def render(sym: str, e: dict) -> dict:
 
     if e["kind"] == "START":
         body = (f"• 标的 Symbol: *{label(sym)}*\n"
-                f"• 方向 Direction: *{e['direction']}*（{zh}）\n"
+                f"• 趋势类型 Trend type: *{e['direction']}*（{zh}）\n"
                 f"• 起始日 Start date: *{e['start_date']}*\n"
                 f"• 入场价 Entry (close, 前复权): {e['entry_px']:.2f}\n"
                 f"• 观察 Watch: ±{thr_pct:.0f}% within *{win} trading bars* "
@@ -418,7 +418,7 @@ def render(sym: str, e: dict) -> dict:
             verdict = (f"{win} 根内没有 ±{thr_pct:.0f}%（最佳 {e['mfe_pct']:+.1f}%）→ "
                        f"不达 {band} 档 / did NOT reach the {band} gate")
         body = (f"• 标的 Symbol: *{label(sym)}*\n"
-                f"• 方向 Direction: *{e['direction']}*（{zh}）\n"
+                f"• 趋势类型 Trend type: *{e['direction']}*（{zh}）\n"
                 f"• 区间 Span: {e['start_date']} → *{e['date']}*\n"
                 f"• 价格 Entry {e['entry_px']:.2f} → Exit {e['exit_px']:.2f}"
                 f"（{e['move_pct']:+.2f}% / {e['bars']} 根）\n"

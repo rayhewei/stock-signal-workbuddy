@@ -552,12 +552,12 @@ def render(sym: str, e: dict, spec: str, sample_at: str, flip,
 
     if e["kind"] == "START":
         body = (f"• Symbol: *{sym}*\n"
-                f"• Direction: *{e['direction']}*\n"
+                f"• Trend type: *{e['direction']}*\n"
                 f"• Session: *{e['date']}* (still trading)\n"
                 f"• Price now: {e['entry_px']:.2f}{drift}")
     else:
         body = (f"• Symbol: *{sym}*\n"
-                f"• Direction: *{e['direction']}*\n"
+                f"• Trend type: *{e['direction']}*\n"
                 f"• Span: {e['start_date']}  →  *{e['date']}* (still trading)\n"
                 f"• Entry {e['entry_px']:.2f} → Now {e['exit_px']:.2f}\n"
                 f"• Move so far: {e['move_pct']:+.2f}% ({e['label']})\n"

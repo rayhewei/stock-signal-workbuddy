@@ -5,7 +5,7 @@ same words, on all three channels (intraday heads-up, after-hours re-check,
 authoritative post-close monitor):
 
     stock symbol · trend type (BULLISH / BEARISH) · trend start date ·
-    number of trading days · success rate
+    category (watch band) · number of trading days · success rate
 
 The first two are printed by each job's own render(). This module carries the
 other three. It mirrors fast_slow_lines() of the band monitors (the wording is
@@ -52,6 +52,12 @@ def trend_context(sym: str, e: dict) -> str:
         days_line += " · no history median"
 
     watch = p.get("band")
+    if watch:
+        cat_line = (f"• Category: *{watch}* — {p['thr'] * 100:.0f}% within "
+                    f"*{p['win']} trading bars* (the band this symbol is watched on)")
+    else:
+        cat_line = "• Category: — (not in band profile)"
+
     cats = []
     for key, lab in CATEGORIES:
         b = (p.get("bands") or {}).get(key) or {}
@@ -64,4 +70,4 @@ def trend_context(sym: str, e: dict) -> str:
                     f"= {b['rate'] * 100:.0f}%*")
     rate_line = "• Success rate (by band, OOS): " + " · ".join(cats)
 
-    return "\n".join([date_line, days_line, rate_line])
+    return "\n".join([date_line, cat_line, days_line, rate_line])

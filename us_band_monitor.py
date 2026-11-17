@@ -320,7 +320,7 @@ def fast_slow_lines(sym: str, e: dict) -> str:
         mark = "✓" if b["pass"] else "✗"
         cats.append(f"{tag}{lab} {mark} *{b['s']}/{b['n']} = {b['rate'] * 100:.0f}%*")
     rate = " · ".join(cats)
-    return (f"\n• Watch band: *{watch}* "
+    return (f"\n• Category: *{watch}* "
             f"({e['thr'] * 100:.0f}% within {e['win']} bars)\n"
             f"• Trading days: {days}\n"
             f"• Success rate (by band, OOS): {rate}")
@@ -336,7 +336,7 @@ def render(sym: str, e: dict) -> dict:
 
     if e["kind"] == "START":
         body = (f"• Symbol: *{sym}*\n"
-                f"• Direction: *{e['direction']}*\n"
+                f"• Trend type: *{e['direction']}*\n"
                 f"• Start date: *{e['start_date']}*\n"
                 f"• Entry price (close): {e['entry_px']:.2f}\n"
                 f"• Watch: ±{thr_pct:.0f}% within *{win} trading bars* "
@@ -352,7 +352,7 @@ def render(sym: str, e: dict) -> dict:
             verdict = (f"no ±{thr_pct:.0f}% inside {win} bars (best "
                        f"{e['mfe_pct']:+.1f}%) → did NOT reach the {band} gate")
         body = (f"• Symbol: *{sym}*\n"
-                f"• Direction: *{e['direction']}*\n"
+                f"• Trend type: *{e['direction']}*\n"
                 f"• Start date: {e['start_date']}  →  End date: *{e['date']}*\n"
                 f"• Trade at exit: {e['entry_px']:.2f} → {e['exit_px']:.2f} "
                 f"({e['move_pct']:+.2f}% over {e['bars']} bars)\n"
