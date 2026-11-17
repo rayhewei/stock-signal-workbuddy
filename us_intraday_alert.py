@@ -112,6 +112,7 @@ sys.path.insert(0, HERE)
 
 import us_band_strategy as strategy  # noqa: E402
 import band_profile                  # noqa: E402
+import band_lines                    # noqa: E402
 import ctx                          # noqa: E402
 
 _MKT = None
@@ -561,6 +562,7 @@ def render(sym: str, e: dict, spec: str, sample_at: str, flip,
                 f"• Entry {e['entry_px']:.2f} → Now {e['exit_px']:.2f}\n"
                 f"• Move so far: {e['move_pct']:+.2f}% ({e['label']})\n"
                 f"• Bars held: {e['bars']}{drift}")
+    body += "\n" + band_lines.trend_context(sym, e)
 
     lines = [head, body, f"• Model: `{spec}`"]
     if flip is not None:

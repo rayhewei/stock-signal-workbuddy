@@ -50,8 +50,10 @@ alerts computed from a final bar. Three things prevent that:
 
   1. Slots are set EARLY (nominal 09:30 and 11:30 CST) so that the delay lands
      the run somewhere inside the trading interval.
-  2. The job refuses to alert outside 11:30-15:00 CST (SAMPLE_WINDOW). Before
-     11:30 it optionally sleeps towards 12:29 CST, capped by INTRADAY_MAX_SLEEP_MIN
+  2. The job refuses to alert outside 11:30-15:00 CST (SAMPLE_WINDOW). A run
+     that lands inside the window sleeps towards 14:00 CST - one hour before
+     the close, where the owner asked for the intraday DM - capped by
+     INTRADAY_MAX_SLEEP_MIN
      (default 90) so a run that arrives far too early samples immediately rather
      than burning an hour of runner time. After 15:00 CST it does nothing at all.
   3. Every message carries the actual sample time in CST.
@@ -94,6 +96,7 @@ sys.path.insert(0, HERE)
 
 import ashare_band_strategy as s1   # noqa: E402
 import band_profile                  # noqa: E402
+import band_lines                    # noqa: E402
 import ctx                           # noqa: E402
 
 _MKT = None
@@ -160,16 +163,21 @@ def in_sample_window(t) -> bool:
     superseded by the close.
 
     Lower bound 11:30: the morning session is over, so the provisional bar holds
-    a meaningful price (at exactly 12:30 it is the morning close). Upper bound
-    15:00: once the close has printed we must not claim to be intraday — the
-    post-close jobs own that print.
+    a meaningful price. Upper bound 15:00: once the close has printed we must
+    not claim to be intraday — the post-close jobs own that print.
     """
     mins = t.hour * 60 + t.minute
     return 11 * 60 + 30 <= mins < 15 * 60
 
 
-def sleep_towards_target(target_hm=(12, 29), dry_run: bool = False) -> None:
-    """Wait until ~12:29 CST so the sample really is the morning close."""
+# One hour before the 15:00 CST close — the owner asked for the intraday DM to
+# arrive there, close enough to the bell that the tail cannot quietly reverse a
+# long-standing morning picture, far enough that it is still actionable.
+TARGET_HM = (14, 0)
+
+
+def sleep_towards_target(target_hm=TARGET_HM, dry_run: bool = False) -> None:
+    """Wait until ~14:00 CST so the sample is one hour before the close."""
     now = now_cn()
     target = now.replace(hour=target_hm[0], minute=target_hm[1],
                          second=0, microsecond=0)
@@ -410,7 +418,8 @@ def render(sym: str, e: dict, spec: str, sample_at: str, flip,
                 f"• 涨跌 Move so far: {e['move_pct']:+.2f}% ({e['label']})\n"
                 f"• 持仓 Bars held: {e['bars']}{drift}")
 
-    lines = [head, body, f"• 模型 Model: `{spec}`"]
+    lines = [head, body, band_lines.trend_context(sym, e),
+             f"• 模型 Model: `{spec}`"]
     if flip is not None:
         px, direction = flip
         relation = "及以上" if direction > 0 else "及以下"

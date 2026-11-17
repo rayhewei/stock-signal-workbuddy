@@ -1,0 +1,114 @@
+name: us-afterhours-alert
+
+# After-hours re-check of today's trend transitions, aimed at ONE HOUR AFTER
+# the close - 17:00 New York - so the DM carries the confirmed close plus the
+# live after-hours price for after-hours trading (16:00-20:00 ET).
+#
+# THE SCHEDULING PROBLEM, AND HOW THIS FILE WORKS AROUND IT
+# ---------------------------------------------------------
+# Scheduled workflows in this repository run 30-300 minutes late (measured in
+# src/_gap_crondelay.py). Because New York moves off daylight saving on the
+# first Sunday of November while cron does not follow anything, the usable
+# landing window differs by regime (the job itself refuses outside
+# close .. close+4h):
+#
+#   EDT: close 20:00 UTC, target 21:00 UTC, usable landing 20:00-24:00 UTC
+#   EST: close 21:00 UTC, target 22:00 UTC, usable landing 21:00-01:00 UTC
+#
+# These three slots place coverage across delivery delays of roughly 30 to
+# 300 minutes in both regimes, so at least one lands inside the window:
+#
+#   19:00 UTC  covers delays  60-300 min in EDT, 120-360 in EST
+#   21:00 UTC  covers delays  up to 180 min in EDT, up to 240 in EST
+#   22:30 UTC  covers delays  up to 90 min in EDT, up to 150 in EST
+#
+# Anything that lands before the close exits (the intraday job owns that
+# window); anything after close+4h exits (the band monitor owns the print).
+# A slot that lands early sleeps towards the target capped at 45 minutes.
+# The per-(symbol, session, kind, direction) keys in state/us_afterhours_state
+# json make the other slots cheap no-ops. A day where every slot misses
+# produces no after-hours DM - degraded, not wrong.
+on:
+  schedule:
+    - cron: '0 19 * * 2-6'
+    - cron: '0 21 * * 2-6'
+    - cron: '30 22 * * 2-6'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the DMs without posting to Slack'
+        required: false
+        type: boolean
+        default: false
+      any_time:
+        description: 'Ignore the sampling window (testing only)'
+        required: false
+        type: boolean
+        default: false
+      symbols:
+        description: 'Space-separated symbols instead of all 196 (testing only)'
+        required: false
+        default: ''
+
+concurrency:
+  group: us-afterhours-alert
+  cancel-in-progress: false
+
+jobs:
+  afterhours:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write          # needed to commit the alert keys back
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Pull external workflow changes before running
+        # Five other jobs commit watermarks to this repository. Without this
+        # rebase the commit step at the end can be rejected.
+        run: git pull --rebase --autostash || git pull --rebase
+
+      - name: Run after-hours alert
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_USER: ${{ secrets.SLACK_USER }}
+          SYMBOLS: ${{ github.event.inputs.symbols }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ "${{ github.event.inputs.any_time }}" = "true" ]; then
+            ARGS+=(--any-time)
+          fi
+          if [ -n "${SYMBOLS:-}" ]; then
+            read -r -a wanted <<< "$SYMBOLS"
+            ARGS+=(--symbols "${wanted[@]}")
+          fi
+          python us_afterhours_alert.py ${ARGS[@]+"${ARGS[@]}"}
+
+      - name: Commit alert keys
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state/us_afterhours_state.json
+          if git diff --staged --quiet; then
+            echo "no new alert keys — nothing to commit"
+          else
+            git commit -m "chore: record us after-hours alert keys"
+            git pull --rebase --autostash || true
+            git push
+          fi

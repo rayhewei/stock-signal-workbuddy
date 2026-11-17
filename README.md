@@ -20,8 +20,18 @@ exclusive: 433 symbols pass more than one and are watched on the strongest.
 |---|---:|---|---|
 | US post-close | 196 | `us_band_monitor.py`, `us_band_strategy.py`, `state/us_band_state.json` | `00:30` Tue–Sat |
 | A-share post-close | 751 | `ashare_band_monitor.py`, `ashare_band_strategy.py`, `state/ashare_band_state.json` | `16:00` + `19:00` weekdays |
-| US intraday | 196 | `us_intraday_alert.py` → `us_band_strategy.py` | 15:00/16:30/18:00 UTC |
-| A-share intraday | 751 | `ashare_intraday_alert.py` → `ashare_band_strategy.py` | 01:30 + 03:30 UTC |
+| US intraday (close − 1 h) | 196 | `us_intraday_alert.py` → `us_band_strategy.py` | 15:00/16:30/18:00 UTC |
+| US after-hours (close + 1 h) | 196 | `us_afterhours_alert.py` → `us_band_strategy.py`, `state/us_afterhours_state.json` | 19:00/21:00/22:30 UTC Tue–Sat |
+| A-share intraday (close − 1 h) | 751 | `ashare_intraday_alert.py` → `ashare_band_strategy.py` | 01:30 + 03:30 UTC |
+
+The intraday jobs sample **one hour before the close** (14:00 CST / 15:00 ET
+target, sleeping towards it when a slot lands early); the US after-hours job
+samples **one hour after the close** (17:00 ET target) with the confirmed final
+bar plus the live after-hours print next to the invalidation level. The
+after-hours price never enters the state machine — the frozen strategies were
+validated on regular-session daily bars; `band_lines.py` supplies the shared
+message block (trend start date, trading days, per-band OOS success rate) used
+by all three alert channels.
 
 Two support files are generated, never hand-edited:
 
