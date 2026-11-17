@@ -1,0 +1,75 @@
+name: slack-test
+# Manual-only: sends one test DM to the owner using the repo secrets
+# (SLACK_BOT_TOKEN + SLACK_USER). Use it to verify the Slack side of the
+# pipeline end-to-end (token valid, DM channel opens, chat.postMessage ok)
+# without waiting for a real trend flip.
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: 'extra note to append (optional)'
+        required: false
+        default: ''
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: slack-test
+      cancel-in-progress: false
+    steps:
+      - name: send test DM
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_USER: ${{ secrets.SLACK_USER }}
+          EXTRA_TEXT: ${{ github.event.inputs.text }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/slack_test.py <<'EOF'
+          import json, os, re, sys, urllib.request, urllib.parse
+          from datetime import datetime, timezone, timedelta
+
+          TOKEN = os.environ["SLACK_BOT_TOKEN"]
+          USER = os.environ.get("SLACK_USER") or "rayhewei@gmail.com"
+          API = "https://slack.com/api/"
+
+          def call(method, params=None, body=None):
+              headers = {"Authorization": f"Bearer {TOKEN}",
+                         "User-Agent": "slack-test/1.0"}
+              if body is not None:
+                  data = json.dumps(body).encode("utf-8")
+                  headers["Content-Type"] = "application/json; charset=utf-8"
+                  req = urllib.request.Request(API + method, data=data,
+                                               headers=headers, method="POST")
+              else:
+                  q = urllib.parse.urlencode(params or {})
+                  req = urllib.request.Request(API + method + ("?" + q if q else ""),
+                                               headers=headers)
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  j = json.loads(r.read().decode("utf-8"))
+              if not j.get("ok"):
+                  print(f"!! {method} failed: {j.get('error')}", file=sys.stderr)
+                  sys.exit(1)
+              return j
+
+          ref = USER.strip()
+          if re.fullmatch(r"[UW][A-Z0-9]{8,}", ref):
+              user_id = ref
+          else:
+              user_id = call("users.lookupByEmail", params={"email": ref})["user"]["id"]
+          dm = call("conversations.open", body={"users": user_id})["channel"]["id"]
+          print(f"DM channel opened: user {user_id} -> {dm}")
+
+          now = datetime.now(timezone(timedelta(hours=8)))
+          extra = os.environ.get("EXTRA_TEXT", "").strip()
+          text = (
+              ":white_check_mark: *Slack 测试消息 (slack-test workflow)*\n"
+              f"• 时间: {now.strftime('%Y-%m-%d %H:%M:%S')} CST\n"
+              "• 通道验证: users.lookupByEmail / conversations.open / chat.postMessage 全部 OK\n"
+              "• 监控链路: 947 只四档日级 + 盘中(收盘前1h) + 美股盘后(收盘后1h) 告警均使用此 DM 通道"
+              + (f"\n• 备注: {extra}" if extra else "")
+          )
+          call("chat.postMessage", body={"channel": dm, "text": text, "mrkdwn": True})
+          print("test DM posted OK")
+          EOF
+          python3 /tmp/slack_test.py
