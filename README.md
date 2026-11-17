@@ -8,20 +8,20 @@ a scoring clock — how far the price must travel and how many trading bars it g
 
 | band | move | window | gate | monitored |
 |---|---|---:|---|---:|
-| X | 11% | ≤5 bars | >90% | 470 |
-| M | 15% | ≤15 bars | >90% | 237 |
-| A | 15% | ≤21 bars | >80% | 123 |
-| B | 15% | 22–33 bars | >80% | 104 |
+| X | 11% | ≤5 bars | >90% | 477 |
+| M | 15% | ≤15 bars | >90% | 241 |
+| A | 15% | ≤21 bars | >80% | 124 |
+| B | 15% | 22–33 bars | >80% | 105 |
 
-**934 symbols monitored in total** (741 A-share + 193 US). Bands are not mutually
-exclusive: 427 symbols pass more than one and are watched on the strongest.
+**947 symbols monitored in total** (751 A-share + 196 US). Bands are not mutually
+exclusive: 433 symbols pass more than one and are watched on the strongest.
 
 | job | symbols | files | schedule (UTC) |
 |---|---:|---|---|
-| US post-close | 193 | `us_band_monitor.py`, `us_band_strategy.py`, `state/us_band_state.json` | `00:30` Tue–Sat |
-| A-share post-close | 741 | `ashare_band_monitor.py`, `ashare_band_strategy.py`, `state/ashare_band_state.json` | `16:00` + `19:00` weekdays |
-| US intraday | 193 | `us_intraday_alert.py` → `us_band_strategy.py` | 15:00/16:30/18:00 UTC |
-| A-share intraday | 741 | `ashare_intraday_alert.py` → `ashare_band_strategy.py` | 01:30 + 03:30 UTC |
+| US post-close | 196 | `us_band_monitor.py`, `us_band_strategy.py`, `state/us_band_state.json` | `00:30` Tue–Sat |
+| A-share post-close | 751 | `ashare_band_monitor.py`, `ashare_band_strategy.py`, `state/ashare_band_state.json` | `16:00` + `19:00` weekdays |
+| US intraday | 196 | `us_intraday_alert.py` → `us_band_strategy.py` | 15:00/16:30/18:00 UTC |
+| A-share intraday | 751 | `ashare_intraday_alert.py` → `ashare_band_strategy.py` | 01:30 + 03:30 UTC |
 
 Two support files are generated, never hand-edited:
 
@@ -31,7 +31,18 @@ Two support files are generated, never hand-edited:
 * the two `*_band_strategy.py` modules — every frozen config, with the feature
   library copied verbatim from the research sources. Built by
   `src/_band_emit.py` from `src/_band_body.tmpl`, and verified **bar by bar**
-  against the research harness (741/741 and 193/193 identical).
+  against the research harness (751/751 and 196/196 identical).
+
+Thirteen of the 947 score a **market-context** term (relative strength to the
+broad index, broad-market trend, VIX percentile). They are not special-cased in
+the books — `ctx.py` builds the four index series and the monitors hand them to
+`build_state`, so those symbols are scored exactly as the research harness scored
+them. The series are per market: SPY/QQQ/IWM/^VIX for the US book and
+SH000300/SZ399006/SH000852 plus a derived CNVIX for the A-share book, because a
+US close on date D lands hours after the Shanghai close on date D. The frame is
+downloaded only when a context symbol is actually evaluated — four extra requests
+on a book of 751.
+
 
 Every alert carries: symbol, direction, start date, this leg's trading days, the
 historical median bars to 11%/15%, and the band-matched OOS success rate (★ marks

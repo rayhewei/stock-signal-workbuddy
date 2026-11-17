@@ -1,5 +1,5 @@
 """
-US INTRADAY trend alert — all 193 symbols of the four-band book (us_band_strategy.py).
+US INTRADAY trend alert — all 196 symbols of the four-band book (us_band_strategy.py).
 
 WHAT THIS IS
 ------------
@@ -112,6 +112,31 @@ sys.path.insert(0, HERE)
 
 import us_band_strategy as strategy  # noqa: E402
 import band_profile                  # noqa: E402
+import ctx                          # noqa: E402
+
+_MKT = None
+
+
+def _needs_ctx(sym: str) -> bool:
+    """True when this symbol's frozen config scores a context term."""
+    return (strategy.FROZEN.get(sym) or {}).get("family") == "context"
+
+
+def market_frame():
+    """SPY / QQQ / IWM / ^VIX once per run, only when a context symbol needs it."""
+    global _MKT
+    if _MKT is None:
+        def _daily(sym: str, rng: str = "5y") -> pd.DataFrame:
+            rows = _rows(yahoo(sym, rng, "1d"))
+            return pd.DataFrame({"date": [r["date"] for r in rows],
+                                 "close": [r["close"] for r in rows]}).dropna()
+        _MKT = ctx.us_frame(_daily)
+    return _MKT
+
+
+def build_path(df: pd.DataFrame, sym: str) -> np.ndarray:
+    return strategy.build_state(df, sym,
+                                market_frame() if _needs_ctx(sym) else None)
 
 STATE_PATH = os.path.join(HERE, "state", "us_intraday_state.json")
 TOKEN_ENV = "SLACK_BOT_TOKEN"
@@ -409,7 +434,7 @@ def inspect(sym: str, session_date: str) -> dict:
         out["skip"] = "today's bar has no prints yet"
         return out
     try:
-        path = strategy.build_state(df, sym)
+        path = build_path(df, sym)
     except Exception as e:                                  # noqa: BLE001
         out["skip"] = f"build_state failed: {str(e)[:60]}"
         return out
@@ -491,7 +516,7 @@ def flip_level(df: pd.DataFrame, sym: str, want: int) -> tuple | None:
         idx = len(probe) - 1
         for col in ("open", "high", "low", "close"):
             probe.at[idx, col] = p
-        return int(strategy.build_state(probe, sym)[-1])
+        return int(build_path(probe, sym)[-1])
 
     for direction in (1, -1):
         for k in range(1, 41):                      # 0.5% steps out to 20%

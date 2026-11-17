@@ -3,7 +3,7 @@ FROZEN US STRATEGIES - FOUR-BAND MONITORING BOOK (deployment copy).
 
 Scope
 -----
-The 193 US symbols that pass at least one of the four band
+The 196 US symbols that pass at least one of the four band
 gates, out of the 526-name US batch (nge) that was screened. The gates are scoring clocks, not
 position rules - each symbol keeps the config it was frozen with:
 
@@ -102,6 +102,19 @@ FROZEN = {
         "exit_band": 0.0,
         "tier": 3,
         "sha256": "3528fd35a11ac0666c0a58e12cdddd768288eba6e6ba0108d5de286133ddc25f",
+    },
+    "ABT": {
+        "kind": "rule",
+        "spec": "I1_rs_spy|u0.25|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "z",
+        "norm_win": 252,
+        "terms": [("rs_spy20", 1.0), ("rs_spy60", 1.0), ("mkt_bull", 1.0)],
+        "enter": 0.25,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "aace6ea20dc4effcc6daff7a0c2bec0cbe0f2217506abfe60d75a6dead8840b9",
     },
     "ADI": {
         "kind": "rule",
@@ -2088,6 +2101,19 @@ FROZEN = {
         "tier": 3,
         "sha256": "f18534631a85188850733cd9729d4b15802e9f7e1340bff6c2a9eb0f0d3a556a",
     },
+    "TMO": {
+        "kind": "rule",
+        "spec": "I1_rs_spy|u0.25|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "z",
+        "norm_win": 252,
+        "terms": [("rs_spy20", 1.0), ("rs_spy60", 1.0), ("mkt_bull", 1.0)],
+        "enter": 0.25,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "79a2e451fefc11c1ab94567724e939c35abab2ef2533f138d272bb49dab5ca02",
+    },
     "TQQQ": {
         "kind": "rule",
         "spec": "B2_vol_regime|u0.35|e0.0",
@@ -2216,6 +2242,19 @@ FROZEN = {
         "tier": 2,
         "sha256": "67a99d0604486969e37021cb1e9ad8a1f79757ae85774e29fe00a35ae99712f5",
     },
+    "VOD": {
+        "kind": "rule",
+        "spec": "I3_vix|u0.25|e0.1",
+        "family": "context",
+        "block": "context",
+        "norm": "rank",
+        "norm_win": 252,
+        "terms": [("vix_pct", -1.0), ("vix_roc20", -0.5)],
+        "enter": 0.25,
+        "exit_band": 0.1,
+        "tier": 3,
+        "sha256": "1dda06442e7ef8760fada5c07b4effdcc770b70915b06fe4334d5b53a5c5f71f",
+    },
     "VRT": {
         "kind": "gate",
         "spec": "gate_sma|n100|d10|b0.0",
@@ -2302,6 +2341,7 @@ NAMES = {
         "AAOI": "AAOI",
         "ABAT": "ABAT",
         "ABR": "ABR",
+        "ABT": "ABT",
         "ADI": "ADI",
         "ADP": "ADP",
         "AEM": "AEM",
@@ -2473,6 +2513,7 @@ NAMES = {
         "TGT": "TGT",
         "TIGR": "TIGR",
         "TJX": "TJX",
+        "TMO": "TMO",
         "TQQQ": "TQQQ",
         "TTWO": "TTWO",
         "TWLO": "TWLO",
@@ -2484,6 +2525,7 @@ NAMES = {
         "V": "V",
         "VALE": "VALE",
         "VERU": "VERU",
+        "VOD": "VOD",
         "VRT": "VRT",
         "VZ": "VZ",
         "WEN": "WEN",
@@ -3175,20 +3217,63 @@ BLOCKS = {
 }
 
 
-def build_all(df: pd.DataFrame) -> pd.DataFrame:
+CONTEXT_COLS = ["spy_roc20", "spy_roc60", "spy_sma50_dist", "spy_sma200_dist",
+                "qqq_sma50_dist", "vix", "vix_roc20", "vix_pct", "rs_spy20",
+                "rs_spy60", "rs_qqq20", "rs_iwm20", "mkt_bull"]
+
+
+def context_features(df: pd.DataFrame, mkt: pd.DataFrame) -> pd.DataFrame:
+    """Relative-strength and broad-market features (features.build_context).
+
+    `mkt` is one row per trading date of this market's broad index, with the
+    columns spy / qqq / iwm / vix. The names are the research ones; for the
+    A-share book they hold SH000300 / SZ399006 / SH000852 / CNVIX, because a US
+    close on date D is hours after the Shanghai close on date D and would leak
+    the future into every A-share feature.
+
+    Alignment is a left merge onto the target's own dates followed by ffill, so
+    the last known index value is used when an index did not trade that day -
+    the same rule the research harness applies.
+    """
+    d = df[["date"]].merge(mkt, on="date", how="left").ffill()
+    g = pd.DataFrame(index=df.index)
+    g["spy_roc20"] = d["spy"].pct_change(20)
+    g["spy_roc60"] = d["spy"].pct_change(60)
+    g["spy_sma50_dist"] = d["spy"] / d["spy"].rolling(50, min_periods=50).mean() - 1.0
+    g["spy_sma200_dist"] = d["spy"] / d["spy"].rolling(200, min_periods=200).mean() - 1.0
+    g["qqq_sma50_dist"] = d["qqq"] / d["qqq"].rolling(50, min_periods=50).mean() - 1.0
+    g["vix"] = d["vix"]
+    g["vix_roc20"] = d["vix"].pct_change(20)
+    g["vix_pct"] = d["vix"].rolling(252, min_periods=120).rank(pct=True)
+    g["rs_spy20"] = df["close"].pct_change(20) - d["spy"].pct_change(20)
+    g["rs_spy60"] = df["close"].pct_change(60) - d["spy"].pct_change(60)
+    g["rs_qqq20"] = df["close"].pct_change(20) - d["qqq"].pct_change(20)
+    g["rs_iwm20"] = df["close"].pct_change(20) - d["iwm"].pct_change(20)
+    g["mkt_bull"] = (d["spy"] > d["spy"].rolling(50, min_periods=50).mean()).astype(float)
+    return g
+
+
+def build_all(df: pd.DataFrame, mkt: pd.DataFrame | None = None) -> pd.DataFrame:
     """Every causal block, in the research order.
 
     A frozen config may score terms that live outside the block named by its
     family (B2_vol_regime scores the regime `vol_regime` column), so the whole
     library is assembled and the config selects from it - exactly what
     features.build_all does on the research side.
+
+    `mkt` is only needed by the handful of configs that score context terms; it
+    is passed in rather than fetched here so the feature code stays pure.
     """
-    return pd.concat([trend_features(df), volatility_features(df),
-                      structure_features(df), volume_features(df),
-                      statistical_features(df), regime_features(df)], axis=1)
+    X = pd.concat([trend_features(df), volatility_features(df),
+                   structure_features(df), volume_features(df),
+                   statistical_features(df), regime_features(df)], axis=1)
+    if mkt is not None:
+        X = pd.concat([X, context_features(df, mkt)], axis=1)
+    return X
 
 
-def build_state(df: pd.DataFrame, sym: str) -> np.ndarray:
+def build_state(df: pd.DataFrame, sym: str,
+                mkt: pd.DataFrame | None = None) -> np.ndarray:
     """Return the full causal state path for a symbol using its frozen config."""
     cfg = FROZEN[sym]
     kind = cfg["kind"]
@@ -3205,6 +3290,6 @@ def build_state(df: pd.DataFrame, sym: str) -> np.ndarray:
     if kind == "mahyst":
         return hysteresis_ma_state(df, fast=cfg["fast"], slow=cfg["slow"],
                                    band=cfg["band"])
-    X = build_all(df)
+    X = build_all(df, mkt)
     sc = rule_score(X, cfg)
     return state_from_score(sc, cfg["enter"], cfg["enter"], cfg["exit_band"])

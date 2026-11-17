@@ -1,5 +1,5 @@
 """
-Trend monitor for the US FOUR-BAND book (193 symbols).
+Trend monitor for the US FOUR-BAND book (196 symbols).
 
 WHAT THIS BOOK IS
 -----------------
@@ -13,7 +13,7 @@ the band only decides how that symbol's legs are judged.
     A   15% first crossed within  1..21 bars   gate >80%
     B   15% first crossed within 22..33 bars   gate >80%
 
-The bands are NOT mutually exclusive (427 of the 934 monitored symbols pass more
+The bands are NOT mutually exclusive (433 of the 947 monitored symbols pass more
 than one). Every symbol is watched on the STRONGEST band it passes - X > M > A >
 B - which is what band_profile.py records for it. A fast name is therefore never
 judged on a slow clock, and a slow name is never failed for not being fast.
@@ -80,13 +80,34 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import us_band_strategy as strategy  # noqa: E402
 import earnings                      # noqa: E402
 import band_profile                  # noqa: E402
+import ctx                           # noqa: E402
 
 _REL: dict = {}
+_MKT = None
+
+
+def needs_ctx(sym: str) -> bool:
+    """True when the frozen config scores a context term (needs the index frame)."""
+    return (strategy.FROZEN.get(sym) or {}).get("family") == "context"
+
+
+def market_frame():
+    """SPY/QQQ/IWM/^VIX frame, fetched once per run and only if needed."""
+    global _MKT
+    if _MKT is None:
+        print("[ctx] loading SPY, QQQ, IWM, ^VIX for the context symbols",
+              file=sys.stderr)
+        _MKT = ctx.us_frame(fetch)
+        print(f"[ctx] {len(_MKT)} index dates, "
+              f"{_MKT['date'].iloc[0]} -> {_MKT['date'].iloc[-1]}",
+              file=sys.stderr)
+    return _MKT
 
 
 def state_of(df, sym):
     """Frozen state path with the earnings blackout applied (see earnings.py)."""
-    path = strategy.build_state(df, sym)
+    mkt = market_frame() if needs_ctx(sym) else None
+    path = strategy.build_state(df, sym, mkt)
     if not _REL:
         return path
     return earnings.apply_blackout(path, df["date"].tolist(), _REL.get(sym, []))

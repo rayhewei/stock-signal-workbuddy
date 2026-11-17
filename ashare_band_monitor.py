@@ -1,5 +1,5 @@
 """
-Trend monitor for the A-share FOUR-BAND book (741 symbols).
+Trend monitor for the A-share FOUR-BAND book (751 symbols).
 
 WHAT THIS BOOK IS
 -----------------
@@ -13,7 +13,7 @@ frozen with - the band only decides how that symbol's legs are judged.
     A   15% first crossed within  1..21 bars   gate >80%
     B   15% first crossed within 22..33 bars   gate >80%
 
-The bands are NOT mutually exclusive (427 of the 934 monitored symbols pass more
+The bands are NOT mutually exclusive (433 of the 947 monitored symbols pass more
 than one). Every symbol is watched on the STRONGEST band it passes - X > M > A >
 B - which is what band_profile.py records for it. A fast name is therefore never
 judged on a slow clock, and a slow name is never failed for not being fast.
@@ -98,6 +98,32 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ashare_band_strategy as strategy  # noqa: E402
 import earnings                          # noqa: E402
 import band_profile                      # noqa: E402
+import ctx                               # noqa: E402
+
+_MKT = None
+
+
+def needs_ctx(sym: str) -> bool:
+    """True when the frozen config scores a context term (needs the index frame)."""
+    return (strategy.FROZEN.get(sym) or {}).get("family") == "context"
+
+
+def market_frame():
+    """SH000300/SZ399006/SH000852/CNVIX frame, fetched once, only if needed.
+
+    CNVIX is derived from the CSI 300 closes with the research formula, so the
+    A-share book never touches a US index - a US close on date D is hours after
+    the Shanghai close on date D and would be future information here.
+    """
+    global _MKT
+    if _MKT is None:
+        print("[ctx] loading CSI300 / ChiNext / CSI1000 / CNVIX for the "
+              "context symbols", file=sys.stderr)
+        _MKT = ctx.cn_frame(fetch)
+        print(f"[ctx] {len(_MKT)} index dates, "
+              f"{_MKT['date'].iloc[0]} -> {_MKT['date'].iloc[-1]}",
+              file=sys.stderr)
+    return _MKT
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_PATH = os.path.join(HERE, "state", "ashare_band_state.json")
@@ -542,7 +568,7 @@ def current(sym: str, df: pd.DataFrame, s: np.ndarray) -> dict:
 def snapshot_text(rows: list[dict], data_date: str) -> str:
     """One DM summarising what every symbol is doing right now.
 
-    741 symbols do not fit in one Slack message, so the neutral list is dropped
+    751 symbols do not fit in one Slack message, so the neutral list is dropped
     first and the remainder is truncated at the line boundary: a snapshot is a
     starting point, `--status` is the full table.
     """
@@ -576,7 +602,7 @@ def snapshot_text(rows: list[dict], data_date: str) -> str:
 
     groups = [("多头 BULLISH", bull), ("空头 BEARISH", bear),
               ("中性 NEUTRAL", flat)]
-    # small books can list everything; a 741-name book cannot, so it saves the
+    # small books can list everything; a 751-name book cannot, so it saves the
     # neutral list for last (and usually drops it)
     order = (True, False) if len(rows) <= 200 else (False, True)
     for keep_neutral in order:
@@ -644,7 +670,8 @@ def main() -> int:
             print(f"{sym}: only {len(df)} bars returned (need {MIN_BARS}) - "
                   f"ignoring this fetch")
             continue
-        path = strategy.build_state(df, sym)
+        path = strategy.build_state(
+            df, sym, market_frame() if needs_ctx(sym) else None)
         path_b = earnings.apply_blackout(path, df["date"].tolist(), rel.get(sym, []))
         n_blocked += sum(1 for x, y in zip(path, path_b) if int(x) != int(y))
         data[sym] = (df, np.asarray(path_b, dtype=path.dtype))

@@ -3,7 +3,7 @@ FROZEN A-SHARE STRATEGIES - FOUR-BAND MONITORING BOOK (deployment copy).
 
 Scope
 -----
-The 741 A-SHARE symbols that pass at least one of the four band
+The 751 A-SHARE symbols that pass at least one of the four band
 gates, out of the 1,660-name cn+cn2+cn3 union that was screened. The gates are scoring clocks, not
 position rules - each symbol keeps the config it was frozen with:
 
@@ -109,6 +109,19 @@ FROZEN = {
         "band": 0.0,
         "tier": 3,
         "sha256": "477113b5ecf0106aa122a4173559f00bcc488ff48d11e1aea411326bceb54289",
+    },
+    "SH600059": {
+        "kind": "rule",
+        "spec": "I3_vix|u0.35|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "rank",
+        "norm_win": 252,
+        "terms": [("vix_pct", -1.0), ("vix_roc20", -0.5)],
+        "enter": 0.35,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "0626df72a7bdc9567c9a583c3811162bca1a85d414b81007418696716f15651a",
     },
     "SH600063": {
         "kind": "rule",
@@ -350,6 +363,19 @@ FROZEN = {
         "exit_band": 0.0,
         "tier": 2,
         "sha256": "45695a9a8063a8949f64547a61b4ef5e9a37d7caaf351c59a76e8d65dba6d877",
+    },
+    "SH600228": {
+        "kind": "rule",
+        "spec": "I3_vix|u0.35|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "rank",
+        "norm_win": 252,
+        "terms": [("vix_pct", -1.0), ("vix_roc20", -0.5)],
+        "enter": 0.35,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "c9d5b55c8bab8e4fbf127f6ac93de130199cf3f8fc46839b68e1a5e065810310",
     },
     "SH600237": {
         "kind": "matrend",
@@ -1282,6 +1308,19 @@ FROZEN = {
         "tier": 3,
         "sha256": "73d5675a25a67ec5183a0d5ae3fbee501cf8df9c3cc10f08ba7929cbac62ac2f",
     },
+    "SH600938": {
+        "kind": "rule",
+        "spec": "I1_rs_spy|u0.25|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "z",
+        "norm_win": 252,
+        "terms": [("rs_spy20", 1.0), ("rs_spy60", 1.0), ("mkt_bull", 1.0)],
+        "enter": 0.25,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "3825504ec5bb172148aa85cdfdd289ae6c6ed01747964cdd4ba69d94e0b686e7",
+    },
     "SH600999": {
         "kind": "rule",
         "spec": "D3_volbreak|u0.15|e0.0",
@@ -1427,6 +1466,19 @@ FROZEN = {
         "tier": 2,
         "sha256": "026a3bd350115acca8f16bcabe0d6aaaddddd803826bc0a80ea2c07e148866a6",
     },
+    "SH601288": {
+        "kind": "rule",
+        "spec": "I2_market|u0.5|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "z",
+        "norm_win": 252,
+        "terms": [("spy_roc20", 1.0), ("spy_sma50_dist", 1.0), ("spy_sma200_dist", 1.0)],
+        "enter": 0.5,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "d5fa232af097b0d6437030a0e400e663ec37565851b04420b5260dc489ad6942",
+    },
     "SH601336": {
         "kind": "rule",
         "spec": "A2_ma_slope|u0.5|e0.0",
@@ -1501,6 +1553,19 @@ FROZEN = {
         "exit_band": 0.0,
         "tier": 3,
         "sha256": "6df0a34a8fba9b27106d91ba40efa85172bafea6475e23ced889c493035e5436",
+    },
+    "SH601601": {
+        "kind": "rule",
+        "spec": "I3_vix|u0.15|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "rank",
+        "norm_win": 252,
+        "terms": [("vix_pct", -1.0), ("vix_roc20", -0.5)],
+        "enter": 0.15,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "84d5153a37bd88aaa7e30cedf46eee29f3e7fad695b770329b945d0b5d2ef3b0",
     },
     "SH601615": {
         "kind": "rule",
@@ -1700,6 +1765,19 @@ FROZEN = {
         "exit_band": 0.0,
         "tier": 3,
         "sha256": "07cab13f6dd3c67351bf22bdd423a3f7ba0af4f0c6b8031aab703c41ed009d79",
+    },
+    "SH601998": {
+        "kind": "rule",
+        "spec": "I3_vix|u0.35|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "rank",
+        "norm_win": 252,
+        "terms": [("vix_pct", -1.0), ("vix_roc20", -0.5)],
+        "enter": 0.35,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "f0536c332114aff320597f6493d2a3b3dd203552e94231e8174befa6e2d7e264",
     },
     "SH603002": {
         "kind": "gate",
@@ -4530,6 +4608,19 @@ FROZEN = {
         "tier": 3,
         "sha256": "69d2e9ac709ee3531c526c65d08abc05141eb1cc05971df002031fc34af7928e",
     },
+    "SZ000905": {
+        "kind": "rule",
+        "spec": "I2_market|u0.5|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "z",
+        "norm_win": 252,
+        "terms": [("spy_roc20", 1.0), ("spy_sma50_dist", 1.0), ("spy_sma200_dist", 1.0)],
+        "enter": 0.5,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "8b117aa8cf54b9d1aff7287a5a0e59fbeb8106352abda7265b2d46357074fd65",
+    },
     "SZ000938": {
         "kind": "gate",
         "spec": "gate_ratio|n100|d0|b0.0",
@@ -6334,6 +6425,19 @@ FROZEN = {
         "tier": 2,
         "sha256": "d771c127242e02b35fdc2cde37bcfff59704b888e832fcbc60f411ba25748d38",
     },
+    "SZ002859": {
+        "kind": "rule",
+        "spec": "I2_market|u0.5|e0.1",
+        "family": "context",
+        "block": "context",
+        "norm": "z",
+        "norm_win": 252,
+        "terms": [("spy_roc20", 1.0), ("spy_sma50_dist", 1.0), ("spy_sma200_dist", 1.0)],
+        "enter": 0.5,
+        "exit_band": 0.1,
+        "tier": 3,
+        "sha256": "f4675f37dc5589263096e409a129b9910ebf7c96b02ba346dff7329c0ff9160e",
+    },
     "SZ002865": {
         "kind": "mahyst",
         "spec": "mahyst|f20|s100|b0.08",
@@ -6536,6 +6640,19 @@ FROZEN = {
         "exit_band": 0.2,
         "tier": 3,
         "sha256": "457c982dea915df1b5175d752be952d6bed162b2563002092d38a94832bb6d42",
+    },
+    "SZ002969": {
+        "kind": "rule",
+        "spec": "I3_vix|u0.35|e0.0",
+        "family": "context",
+        "block": "context",
+        "norm": "rank",
+        "norm_win": 252,
+        "terms": [("vix_pct", -1.0), ("vix_roc20", -0.5)],
+        "enter": 0.35,
+        "exit_band": 0.0,
+        "tier": 3,
+        "sha256": "5a568c7ba5dc995b018010186c6c1ae63ded745fd34b98cb36ad37cf2d77ceb1",
     },
     "SZ002971": {
         "kind": "donch",
@@ -7266,6 +7383,19 @@ FROZEN = {
         "exit_band": 0.0,
         "tier": 2,
         "sha256": "61484f1a1b3a3f24a2ca41aabcd801acffc657c1ab03055ed2f8f57f076b6ab8",
+    },
+    "SZ300313": {
+        "kind": "rule",
+        "spec": "I3_vix|u0.35|e0.2",
+        "family": "context",
+        "block": "context",
+        "norm": "rank",
+        "norm_win": 252,
+        "terms": [("vix_pct", -1.0), ("vix_roc20", -0.5)],
+        "enter": 0.35,
+        "exit_band": 0.2,
+        "tier": 3,
+        "sha256": "ebba9783d5cde70a6c1ab6a8ca681717f5df14b2caaef04f1cae3c2c31a0946f",
     },
     "SZ300316": {
         "kind": "gate",
@@ -8724,6 +8854,7 @@ NAMES = {
         "SH600026": "中远海能",
         "SH600032": "浙江新能",
         "SH600048": "保利发展",
+        "SH600059": "古越龙山",
         "SH600063": "皖维高新",
         "SH600066": "宇通客车",
         "SH600088": "中视传媒",
@@ -8744,6 +8875,7 @@ NAMES = {
         "SH600208": "衢州发展",
         "SH600219": "南山铝业",
         "SH600226": "亨通股份",
+        "SH600228": "返利科技",
         "SH600237": "铜峰电子",
         "SH600272": "开开实业",
         "SH600299": "安迪苏",
@@ -8825,6 +8957,7 @@ NAMES = {
         "SH600873": "梅花生物",
         "SH600885": "宏发股份",
         "SH600893": "航发动力",
+        "SH600938": "中国海油",
         "SH600999": "招商证券",
         "SH601001": "晋控煤业",
         "SH601012": "隆基绿能",
@@ -8837,12 +8970,14 @@ NAMES = {
         "SH601218": "吉鑫科技",
         "SH601225": "陕西煤业",
         "SH601233": "桐昆股份",
+        "SH601288": "农业银行",
         "SH601336": "新华保险",
         "SH601566": "九牧王",
         "SH601567": "三星电气",
         "SH601579": "会稽山",
         "SH601595": "上海电影",
         "SH601600": "中国铝业",
+        "SH601601": "中国太保",
         "SH601615": "明阳智能",
         "SH601636": "旗滨集团",
         "SH601678": "滨化股份",
@@ -8860,6 +8995,7 @@ NAMES = {
         "SH601929": "吉视传媒",
         "SH601933": "永辉超市",
         "SH601952": "苏垦农发",
+        "SH601998": "中信银行",
         "SH603002": "宏昌电子",
         "SH603005": "晶方科技",
         "SH603011": "合锻智能",
@@ -9098,6 +9234,7 @@ NAMES = {
         "SZ000892": "欢瑞世纪",
         "SZ000893": "亚钾国际",
         "SZ000895": "双汇发展",
+        "SZ000905": "厦门港务",
         "SZ000938": "紫光股份",
         "SZ000949": "新乡化纤",
         "SZ000967": "盈峰环境",
@@ -9254,6 +9391,7 @@ NAMES = {
         "SZ002841": "视源股份",
         "SZ002849": "威星智能",
         "SZ002851": "麦格米特",
+        "SZ002859": "洁美科技",
         "SZ002865": "钧达股份",
         "SZ002869": "金溢科技",
         "SZ002885": "京泉华",
@@ -9272,6 +9410,7 @@ NAMES = {
         "SZ002948": "青岛银行",
         "SZ002951": "金时科技",
         "SZ002957": "科瑞技术",
+        "SZ002969": "嘉美包装",
         "SZ002971": "和远气体",
         "SZ002979": "雷赛智能",
         "SZ002990": "盛视科技",
@@ -9336,6 +9475,7 @@ NAMES = {
         "SZ300304": "云意电气",
         "SZ300308": "中际旭创",
         "SZ300311": "任子行",
+        "SZ300313": "天山生物",
         "SZ300316": "晶盛机电",
         "SZ300319": "麦捷科技",
         "SZ300324": "旋极信息",
@@ -10144,20 +10284,63 @@ BLOCKS = {
 }
 
 
-def build_all(df: pd.DataFrame) -> pd.DataFrame:
+CONTEXT_COLS = ["spy_roc20", "spy_roc60", "spy_sma50_dist", "spy_sma200_dist",
+                "qqq_sma50_dist", "vix", "vix_roc20", "vix_pct", "rs_spy20",
+                "rs_spy60", "rs_qqq20", "rs_iwm20", "mkt_bull"]
+
+
+def context_features(df: pd.DataFrame, mkt: pd.DataFrame) -> pd.DataFrame:
+    """Relative-strength and broad-market features (features.build_context).
+
+    `mkt` is one row per trading date of this market's broad index, with the
+    columns spy / qqq / iwm / vix. The names are the research ones; for the
+    A-share book they hold SH000300 / SZ399006 / SH000852 / CNVIX, because a US
+    close on date D is hours after the Shanghai close on date D and would leak
+    the future into every A-share feature.
+
+    Alignment is a left merge onto the target's own dates followed by ffill, so
+    the last known index value is used when an index did not trade that day -
+    the same rule the research harness applies.
+    """
+    d = df[["date"]].merge(mkt, on="date", how="left").ffill()
+    g = pd.DataFrame(index=df.index)
+    g["spy_roc20"] = d["spy"].pct_change(20)
+    g["spy_roc60"] = d["spy"].pct_change(60)
+    g["spy_sma50_dist"] = d["spy"] / d["spy"].rolling(50, min_periods=50).mean() - 1.0
+    g["spy_sma200_dist"] = d["spy"] / d["spy"].rolling(200, min_periods=200).mean() - 1.0
+    g["qqq_sma50_dist"] = d["qqq"] / d["qqq"].rolling(50, min_periods=50).mean() - 1.0
+    g["vix"] = d["vix"]
+    g["vix_roc20"] = d["vix"].pct_change(20)
+    g["vix_pct"] = d["vix"].rolling(252, min_periods=120).rank(pct=True)
+    g["rs_spy20"] = df["close"].pct_change(20) - d["spy"].pct_change(20)
+    g["rs_spy60"] = df["close"].pct_change(60) - d["spy"].pct_change(60)
+    g["rs_qqq20"] = df["close"].pct_change(20) - d["qqq"].pct_change(20)
+    g["rs_iwm20"] = df["close"].pct_change(20) - d["iwm"].pct_change(20)
+    g["mkt_bull"] = (d["spy"] > d["spy"].rolling(50, min_periods=50).mean()).astype(float)
+    return g
+
+
+def build_all(df: pd.DataFrame, mkt: pd.DataFrame | None = None) -> pd.DataFrame:
     """Every causal block, in the research order.
 
     A frozen config may score terms that live outside the block named by its
     family (B2_vol_regime scores the regime `vol_regime` column), so the whole
     library is assembled and the config selects from it - exactly what
     features.build_all does on the research side.
+
+    `mkt` is only needed by the handful of configs that score context terms; it
+    is passed in rather than fetched here so the feature code stays pure.
     """
-    return pd.concat([trend_features(df), volatility_features(df),
-                      structure_features(df), volume_features(df),
-                      statistical_features(df), regime_features(df)], axis=1)
+    X = pd.concat([trend_features(df), volatility_features(df),
+                   structure_features(df), volume_features(df),
+                   statistical_features(df), regime_features(df)], axis=1)
+    if mkt is not None:
+        X = pd.concat([X, context_features(df, mkt)], axis=1)
+    return X
 
 
-def build_state(df: pd.DataFrame, sym: str) -> np.ndarray:
+def build_state(df: pd.DataFrame, sym: str,
+                mkt: pd.DataFrame | None = None) -> np.ndarray:
     """Return the full causal state path for a symbol using its frozen config."""
     cfg = FROZEN[sym]
     kind = cfg["kind"]
@@ -10174,6 +10357,6 @@ def build_state(df: pd.DataFrame, sym: str) -> np.ndarray:
     if kind == "mahyst":
         return hysteresis_ma_state(df, fast=cfg["fast"], slow=cfg["slow"],
                                    band=cfg["band"])
-    X = build_all(df)
+    X = build_all(df, mkt)
     sc = rule_score(X, cfg)
     return state_from_score(sc, cfg["enter"], cfg["enter"], cfg["exit_band"])

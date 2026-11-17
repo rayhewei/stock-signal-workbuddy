@@ -1,5 +1,5 @@
 """
-A-share INTRADAY trend alert — all 741 symbols of the four-band book
+A-share INTRADAY trend alert — all 751 symbols of the four-band book
 (ashare_band_strategy.py).
 
 WHAT THIS IS
@@ -94,6 +94,9 @@ sys.path.insert(0, HERE)
 
 import ashare_band_strategy as s1   # noqa: E402
 import band_profile                  # noqa: E402
+import ctx                           # noqa: E402
+
+_MKT = None
 
 STATE_PATH = os.path.join(HERE, "state", "ashare_intraday_state.json")
 TOKEN_ENV = "SLACK_BOT_TOKEN"
@@ -268,9 +271,23 @@ def save_state(st: dict) -> None:
 # ---------------------------------------------------------------------------
 # transition detection
 # ---------------------------------------------------------------------------
+def _needs_ctx(mod, sym: str) -> bool:
+    """True when this symbol's frozen config scores a context term."""
+    return (mod.FROZEN.get(sym) or {}).get("family") == "context"
+
+
+def market_frame():
+    """CSI300 / ChiNext / CSI1000 / CNVIX, fetched once per run if needed."""
+    global _MKT
+    if _MKT is None:
+        _MKT = ctx.cn_frame(fetch)
+    return _MKT
+
+
 def states_for(mod, df: pd.DataFrame, sym: str):
     """(base_state, live_state, full_path_on_all_bars)."""
-    path = mod.build_state(df, sym)
+    path = mod.build_state(df, sym,
+                           market_frame() if _needs_ctx(mod, sym) else None)
     return int(path[-2]), int(path[-1]), path
 
 
@@ -333,7 +350,9 @@ def flip_level(mod, df: pd.DataFrame, sym: str, want: int) -> tuple | None:
         idx = len(d2) - 1
         for col in ("open", "high", "low", "close"):
             d2.at[idx, col] = p
-        return int(mod.build_state(d2, sym)[-1])
+        return int(mod.build_state(d2, sym,
+                                   market_frame() if _needs_ctx(mod, sym)
+                                   else None)[-1])
 
     for direction in (1, -1):
         step = 0.005                            # 0.5% per step
@@ -575,7 +594,7 @@ def main() -> int:
     st = load_state()
     # Two slots are scheduled so that whichever one the (heavily delayed) GitHub
     # scheduler delivers inside the session does the work. If the other one turns
-    # up minutes later it would scan all 741 symbols again for the same answer.
+    # up minutes later it would scan all 751 symbols again for the same answer.
     prev = st.get("last_sample")
     if prev and prev.startswith(sample_at[:10]) and not a.status:
         try:
