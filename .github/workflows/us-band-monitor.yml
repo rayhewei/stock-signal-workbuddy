@@ -1,31 +1,37 @@
-name: us-month-monitor
+name: us-band-monitor
 
-# Daily post-close monitor for the ONE-MONTH book: the 11 US symbols that passed
-# the pre-registered OOS test where a 15% move only counts if it is reachable
-# within 21 trading bars. Separate from trend-monitor (the 34-symbol
-# anytime-15% book): different state file, different workflow, different
-# concurrency group, so the two books can never advance each other's watermark.
+# Daily post-close monitor for the US FOUR-BAND book: the 193 names in the
+# 526-name nge pool that pass at least one band gate (X 11%/5d, M 15%/15d,
+# A 15%/21d, B 15%/22-33d). This replaces the 34-name anytime-15% book and the
+# 11-name one-month book: one roster, one watermark, one message stream, so a
+# symbol can no longer appear in two books at once.
 #
 # SCHEDULE
 # --------
 # 00:30 UTC Tue-Sat == 20:30 ET Mon-Fri in EDT, 19:30 ET in EST. Both are after
 # the 16:00 ET close, so the bar being scored is final. This repository's
 # scheduled workflows run 2-3 hours late (measured in src/_gap_crondelay.py), so
-# the real landing is ~02:30-04:00 UTC, still the same evening in New York. The
-# slot is deliberately offset from trend-monitor's 23:00 UTC so the two jobs do
-# not fight over the same rebase window.
+# the real landing is ~02:30-04:00 UTC, still the same evening in New York.
 #
 # FIRST RUN
 # ---------
-# state/us_month_state.json starts with an empty watermark map. On a symbol with
+# state/us_band_state.json starts with an empty watermark map. On a symbol with
 # no watermark the monitor reports nothing and only records the latest bar, so
 # the deployment does not replay five weeks of history into Slack. Use
 # workflow_dispatch with backfill=N to preview the last N bars on purpose.
+#
+# RUNTIME
+# -------
+# 193 symbols, one 5-year chart request each: budget 5-15 min, timeout is 90.
 on:
   schedule:
     - cron: '30 0 * * 2-6'
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'normal (empty) or status'
+        required: false
+        default: ''
       backfill:
         description: 'Report transitions inside the last N bars instead of using the watermark'
         required: false
@@ -36,18 +42,18 @@ on:
         type: boolean
         default: false
       symbols:
-        description: 'Space-separated symbols instead of all 11 (testing only)'
+        description: 'Space-separated symbols instead of all 193 (testing only)'
         required: false
         default: ''
 
 concurrency:
-  group: us-month-monitor
+  group: us-band-monitor
   cancel-in-progress: false
 
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write          # needed to commit the watermark back
     steps:
@@ -64,7 +70,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Pull external workflow changes before running
-        # Seven other jobs commit watermarks to this repository.
+        # The other jobs commit watermarks to this repository.
         run: git pull --rebase --autostash || git pull --rebase
 
       - name: Run monitor
@@ -75,6 +81,9 @@ jobs:
         run: |
           set -euo pipefail
           ARGS=()
+          if [ "${{ github.event.inputs.mode }}" = "status" ]; then
+            ARGS+=(--status)
+          fi
           if [ -n "${{ github.event.inputs.backfill }}" ]; then
             ARGS+=(--backfill "${{ github.event.inputs.backfill }}")
           fi
@@ -85,19 +94,24 @@ jobs:
             read -r -a wanted <<< "$SYMBOLS"
             ARGS+=(--symbols "${wanted[@]}")
           fi
-          python us_month_monitor.py ${ARGS[@]+"${ARGS[@]}"}
+          python us_band_monitor.py ${ARGS[@]+"${ARGS[@]}"}
 
       - name: Commit watermark
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || github.event.inputs.mode != 'status'
         run: |
           set -euo pipefail
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add state/us_month_state.json
+          git add state/us_band_state.json
           if git diff --staged --quiet; then
-            echo "watermark unchanged — nothing to commit"
-          else
-            git commit -m "chore: advance us-month-monitor watermark"
-            git pull --rebase --autostash || true
-            git push
+            echo "watermark unchanged - nothing to commit"
+            exit 0
           fi
+          git commit -m "chore: advance us-band-monitor watermark"
+          for i in 1 2 3 4; do
+            if git push; then exit 0; fi
+            echo "push attempt $i failed - rebasing and retrying"
+            sleep $((i * 5))
+            git pull --rebase --no-edit
+          done
+          exit 1

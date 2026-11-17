@@ -1,19 +1,72 @@
 # stock-signal-workbuddy — bullish / bearish alerts via Slack DM
 
-Two independent daily GitHub Actions jobs in one repo. Each watches symbols whose
-frozen strategies qualified on an untouched out-of-sample test and sends you a
-**Slack direct message** the moment a bullish or bearish trend **starts** or
-**ends**.
+## CURRENT STATE — four-band books (2026-11-17 onward)
+
+Every monitored symbol now comes from ONE roster with FOUR band gates. A band is
+a scoring clock — how far the price must travel and how many trading bars it gets
+— and each symbol is judged on the strongest band it passes.
+
+| band | move | window | gate | monitored |
+|---|---|---:|---|---:|
+| X | 11% | ≤5 bars | >90% | 470 |
+| M | 15% | ≤15 bars | >90% | 237 |
+| A | 15% | ≤21 bars | >80% | 123 |
+| B | 15% | 22–33 bars | >80% | 104 |
+
+**934 symbols monitored in total** (741 A-share + 193 US). Bands are not mutually
+exclusive: 427 symbols pass more than one and are watched on the strongest.
+
+| job | symbols | files | schedule (UTC) |
+|---|---:|---|---|
+| US post-close | 193 | `us_band_monitor.py`, `us_band_strategy.py`, `state/us_band_state.json` | `00:30` Tue–Sat |
+| A-share post-close | 741 | `ashare_band_monitor.py`, `ashare_band_strategy.py`, `state/ashare_band_state.json` | `16:00` + `19:00` weekdays |
+| US intraday | 193 | `us_intraday_alert.py` → `us_band_strategy.py` | 15:00/16:30/18:00 UTC |
+| A-share intraday | 741 | `ashare_intraday_alert.py` → `ashare_band_strategy.py` | 01:30 + 03:30 UTC |
+
+Two support files are generated, never hand-edited:
+
+* `band_profile.py` — per symbol: watch band, threshold, window, median bars to
+  11%/15%, and the OOS success count of every band. Built by
+  `src/_h33_bands_emit.py` from `reports/BAND_ROSTER.csv`.
+* the two `*_band_strategy.py` modules — every frozen config, with the feature
+  library copied verbatim from the research sources. Built by
+  `src/_band_emit.py` from `src/_band_body.tmpl`, and verified **bar by bar**
+  against the research harness (741/741 and 193/193 identical).
+
+Every alert carries: symbol, direction, start date, this leg's trading days, the
+historical median bars to 11%/15%, and the band-matched OOS success rate (★ marks
+the watch band). Only state CHANGES are pushed; the first run seeds watermarks
+and posts nothing.
+
+### Retired on 2026-11-17
+
+The six single-criterion books that used to run here were removed together with
+their monitors, strategy modules, watermarks and workflows:
+
+| book | symbols | why it went |
+|---|---:|---|
+| `strategy.py` (US anytime 15%) | 34 | superseded by the four-band US book |
+| `us_month_strategy.py` (US one-month) | 11 | same, superset roster |
+| `ashare_strategy.py` / `2` / `3` (A-share anytime 15%) | 38 / 40 / 48 | superseded by the four-band A-share book |
+| `ashare_month_strategy.py` (A-share one-month) | 58 | same, superset roster |
+
+Their content is still in git history (`git log --all -- strategy.py`). Everything
+below this line describes those retired books and is kept as the record of how the
+candidates were selected — it is **not** the current deployment.
+
+---
+
+## Historical record: the retired single-criterion books
+
+Two independent daily GitHub Actions jobs ran in one repo. Each watched symbols
+whose frozen strategies qualified on an untouched out-of-sample test and sent a
+**Slack direct message** the moment a bullish or bearish trend **started** or
+**ended**.
 
 | job | symbols | market | files | schedule (UTC) |
 |---|---:|---|---|---|
-| US (Part I below) | 34 | NYSE / NASDAQ | `monitor.py`, `strategy.py` | `23:00` weekdays |
-| **A-share (Part II below)** | **38** | Shanghai / Shenzhen | `ashare_monitor.py`, `ashare_strategy.py` | `09:00` + `12:00` weekdays |
-
-They share nothing but the Slack secrets and the repo. Separate strategy files,
-separate state files, separate schedules, separate data sources — one breaking
-cannot stop the other. **Jump to [Part II](#part-ii--a-share-monitor-38-symbols)
-for the Chinese half.**
+| US | 34 | NYSE / NASDAQ | `monitor.py`, `strategy.py` | `23:00` weekdays |
+| A-share | 38 | Shanghai / Shenzhen | `ashare_monitor.py`, `ashare_strategy.py` | `09:00` + `12:00` weekdays |
 
 ---
 

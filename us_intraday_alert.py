@@ -1,5 +1,5 @@
 """
-US INTRADAY trend alert — all 34 qualified symbols (strategy.py).
+US INTRADAY trend alert — all 193 symbols of the four-band book (us_band_strategy.py).
 
 WHAT THIS IS
 ------------
@@ -47,8 +47,8 @@ a plausible intraday range, not just a last price.
 
 WHY IT IS SAFE NEXT TO THE DAILY JOB
 ------------------------------------
-* strategy.py is imported read-only: SYMBOLS, FROZEN and build_state are reused
-  as they were verified out of sample. No frozen definition is touched.
+* us_band_strategy.py is imported read-only: SYMBOLS, FROZEN and build_state are
+  reused as they were verified out of sample. No frozen definition is touched.
 * Its own state file, state/us_intraday_state.json, own concurrency group, own
   workflow. `asserted` holds one key per (symbol, session, kind, direction), so
   a session alerts at most once per symbol even if the job runs several times.
@@ -110,7 +110,8 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import strategy  # noqa: E402
+import us_band_strategy as strategy  # noqa: E402
+import band_profile                  # noqa: E402
 
 STATE_PATH = os.path.join(HERE, "state", "us_intraday_state.json")
 TOKEN_ENV = "SLACK_BOT_TOKEN"
@@ -418,7 +419,7 @@ def inspect(sym: str, session_date: str) -> dict:
                bars=len(df), base=base, live=live,
                px=float(close[-1]),
                prev_close=float(close[-2]) if len(close) >= 2 else None,
-               events=make_events(df, path, base, live))
+               events=make_events(df, path, base, live, sym))
     if out["events"]:
         try:
             out["flip"] = flip_level(df, sym, base)
@@ -427,8 +428,16 @@ def inspect(sym: str, session_date: str) -> dict:
     return out
 
 
-def make_events(df: pd.DataFrame, path: np.ndarray, base: int, live: int) -> list:
+def band_thr(sym: str) -> float:
+    """The move threshold of the symbol's watch band (11% for X, else 15%)."""
+    p = band_profile.get(sym)
+    return float(p["thr"]) if p else MOVE_THRESHOLD
+
+
+def make_events(df: pd.DataFrame, path: np.ndarray, base: int, live: int,
+                sym: str = "") -> list:
     """Describe the change on today's provisional bar, mirroring the daily job."""
+    thr = band_thr(sym)
     if base == live:
         return []
     dates = df["date"].tolist()
@@ -447,8 +456,8 @@ def make_events(df: pd.DataFrame, path: np.ndarray, base: int, live: int) -> lis
             entry_px, exit_px = float(close[s]), float(close[t])
             raw = exit_px / entry_px - 1.0
             signed = raw if sign == 1 else -raw
-            label = ("SUCCESS" if signed >= MOVE_THRESHOLD else
-                     "FAILURE" if -signed >= MOVE_THRESHOLD else "PARTIAL")
+            label = ("SUCCESS" if signed >= thr else
+                     "FAILURE" if -signed >= thr else "PARTIAL")
             evs.append(dict(kind="END", direction=word, sign=sign,
                             date=dates[t], start_date=dates[s],
                             entry_px=entry_px, exit_px=exit_px,

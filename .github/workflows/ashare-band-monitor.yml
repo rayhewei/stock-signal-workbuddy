@@ -1,35 +1,39 @@
-name: ashare-month-monitor
+name: ashare-band-monitor
 
-# Daily post-close monitor for the A-share ONE-MONTH book: the 57 symbols from
-# batch-cnm, i.e. the cn+cn2+cn3 union (1,660 names) re-screened with the
-# stricter ground truth where a 15% move only counts if it is reachable within
-# 21 trading bars. Separate from the three anytime-15% A-share jobs
-# (ashare/ashare2/ashare3): different state file, different concurrency group,
-# so no two books can advance each other's watermark.
+# Daily post-close monitor for the A-share FOUR-BAND book: the 741 names in the
+# 1,660-name cnb pool that pass at least one band gate (X 11%/5d, M 15%/15d,
+# A 15%/21d, B 15%/22-33d). This replaces the three anytime-15% books
+# (ashare/ashare2/ashare3) and the one-month book: one roster, one watermark,
+# one message stream, so a symbol can no longer appear in two books at once.
 #
 # SCHEDULE
 # --------
 # Shanghai/Shenzhen close 15:00 CST = 07:00 UTC (no DST in China), so both slots
 # are comfortably after the close:
 #    16:00 UTC -> 00:00 CST (next day)     19:00 UTC -> 03:00 CST
-# Measured cron delay in this repository is +2-3 h (src/_gap_crondelay.py), so
-# the first slot really lands around 18:00-19:00 UTC, the second around
-# 21:00-22:00 UTC. Nothing is lost either way: the bar being scored is final
-# hours before either run.
+# Measured cron delay in this repository is +2-3 h, so the first slot really
+# lands around 18:00-19:00 UTC, the second around 21:00-22:00 UTC. Nothing is
+# lost either way: the bar being scored is final hours before either run.
 #
-# Both slots are deliberately offset from every other job here (US 23:00, US
-# intraday 15:00/16:30/18:00, A-share 01:30/03:30/09:00-14:00 UTC). Each job
-# commits its own watermark file back, so staying apart keeps the commit-back
-# steps from racing on one push; where they do overlap, the retry below rebases.
-#
-# Two slots rather than one because the scheduler routinely starts cron jobs an
-# hour or more late; the second slot is a free retry. It costs nothing when the
-# first already ran: the per-symbol watermark means a second run finds no new
-# bars and posts nothing.
+# Two slots because the scheduler routinely starts cron jobs an hour or more
+# late; the second is a free retry. It costs nothing when the first already ran:
+# the per-symbol watermark means a second run finds no new bars.
 #
 # Chinese holidays need no special handling: on a holiday there is no new bar,
 # the watermark does not move, and when trading resumes every bar since the
-# watermark is replayed in one go, so nothing is missed - only delayed.
+# watermark is replayed in one go - only delayed, never lost.
+#
+# FIRST RUN
+# ---------
+# state/ashare_band_state.json starts with an empty watermark map. On a symbol
+# with no watermark the monitor reports nothing and only records the latest bar,
+# so the deployment does not replay history into Slack. Use workflow_dispatch
+# with backfill=N to preview the last N bars on purpose (that DOES post).
+#
+# RUNTIME
+# -------
+# 741 symbols, sequential Tencent fetches (the endpoint punishes bursts), full
+# feature rebuild per symbol: budget 30-60 min, timeout is 180.
 on:
   schedule:
     - cron: '0 16 * * 1-5'
@@ -50,18 +54,18 @@ on:
         type: boolean
         default: false
       symbols:
-        description: 'Space-separated symbols instead of all 57 (testing only)'
+        description: 'Space-separated symbols instead of all 741 (testing only)'
         required: false
         default: ''
 
 concurrency:
-  group: ashare-month-monitor
+  group: ashare-band-monitor
   cancel-in-progress: false
 
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     permissions:
       contents: write          # needed to commit the watermark back
     steps:
@@ -78,7 +82,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Pull external workflow changes before running
-        # Eight other jobs commit watermarks to this repository.
+        # The other jobs commit watermarks to this repository.
         run: git pull --rebase --autostash || git pull --rebase
 
       - name: Run monitor
@@ -104,7 +108,7 @@ jobs:
             read -r -a wanted <<< "$SYMBOLS"
             ARGS+=(--symbols "${wanted[@]}")
           fi
-          python ashare_month_monitor.py ${ARGS[@]+"${ARGS[@]}"}
+          python ashare_band_monitor.py ${ARGS[@]+"${ARGS[@]}"}
 
       - name: Commit watermark
         if: github.event_name == 'schedule' || github.event.inputs.mode != 'status'
@@ -112,17 +116,17 @@ jobs:
           set -euo pipefail
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add state/ashare_month_state.json
+          git add state/ashare_band_state.json
           if git diff --staged --quiet; then
-            echo "watermark unchanged — nothing to commit"
+            echo "watermark unchanged - nothing to commit"
             exit 0
           fi
-          git commit -m "chore: advance ashare-month-monitor watermark"
-          # one of the other workflows may have pushed since checkout; retry
-          # instead of losing today's watermark (it would just re-send tomorrow)
+          git commit -m "chore: advance ashare-band-monitor watermark"
+          # another workflow may have pushed since checkout; retry instead of
+          # losing today's watermark (it would just re-send tomorrow)
           for i in 1 2 3 4; do
             if git push; then exit 0; fi
-            echo "push attempt $i failed — rebasing and retrying"
+            echo "push attempt $i failed - rebasing and retrying"
             sleep $((i * 5))
             git pull --rebase --no-edit
           done

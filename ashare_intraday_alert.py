@@ -1,5 +1,6 @@
 """
-A-share INTRADAY trend alert — all 126 qualified symbols (batches cn, cn2, cn3).
+A-share INTRADAY trend alert — all 741 symbols of the four-band book
+(ashare_band_strategy.py).
 
 WHAT THIS IS
 ------------
@@ -30,8 +31,8 @@ would have produced a state change". Nothing else fires.
 
 WHY IT IS SAFE NEXT TO THE DAILY JOBS
 -------------------------------------
-* Read-only reuse of the three frozen strategy modules. Their SYMBOLS, FROZEN
-  specs and build_state are imported; no file they own is written.
+* Read-only reuse of the frozen four-band strategy module. Its SYMBOLS, FROZEN
+  specs and build_state are imported; no file it owns is written.
 * Its own state file, state/ashare_intraday_state.json, own concurrency group,
   own workflow. `asserted` records one entry per (symbol, trading date, state) so
   a day is alerted at most once per symbol no matter how many times the job runs.
@@ -91,9 +92,8 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import ashare_strategy as s1      # noqa: E402
-import ashare2_strategy as s2     # noqa: E402
-import ashare3_strategy as s3     # noqa: E402
+import ashare_band_strategy as s1   # noqa: E402
+import band_profile                  # noqa: E402
 
 STATE_PATH = os.path.join(HERE, "state", "ashare_intraday_state.json")
 TOKEN_ENV = "SLACK_BOT_TOKEN"
@@ -131,7 +131,13 @@ PERMANENT_ERRORS = {
 }
 
 # (module, batch tag) for every deployed A-share symbol
-BATCHES = ((s1, "cn"), (s2, "cn2"), (s3, "cn3"))
+BATCHES = ((s1, "cnb"),)
+
+
+def band_thr(sym: str) -> float:
+    """The move threshold of the symbol's watch band (11% for X, else 15%)."""
+    p = band_profile.get(sym)
+    return float(p["thr"]) if p else MOVE_THRESHOLD
 
 
 # ---------------------------------------------------------------------------
@@ -269,8 +275,9 @@ def states_for(mod, df: pd.DataFrame, sym: str):
 
 
 def make_events(df: pd.DataFrame, path: np.ndarray, base_state: int,
-                live_state: int) -> list:
+                live_state: int, sym: str = "") -> list:
     """Describe the change on the provisional bar, mirroring the daily jobs."""
+    thr = band_thr(sym)
     if base_state == live_state:
         return []
     dates = df["date"].tolist()
@@ -289,8 +296,8 @@ def make_events(df: pd.DataFrame, path: np.ndarray, base_state: int,
             entry_px, exit_px = float(close[s]), float(close[t])
             raw = exit_px / entry_px - 1.0
             signed = raw if sign == 1 else -raw
-            label = ("SUCCESS" if signed >= MOVE_THRESHOLD else
-                     "FAILURE" if -signed >= MOVE_THRESHOLD else "PARTIAL")
+            label = ("SUCCESS" if signed >= thr else
+                     "FAILURE" if -signed >= thr else "PARTIAL")
             evs.append(dict(kind="END", direction=word, sign=sign,
                             date=dates[t], start_date=dates[s],
                             entry_px=entry_px, exit_px=exit_px,
@@ -521,7 +528,7 @@ def inspect(mod, tag: str, sym: str, today: str):
         out["skip"] = f"build_state failed: {str(e)[:60]}"
         return out
     out.update(ok=True, base=base, live=live,
-               events=make_events(df, path, base, live))
+               events=make_events(df, path, base, live, sym))
     if out["events"]:
         try:
             out["flip"] = flip_level(mod, df, sym, base)
@@ -568,7 +575,7 @@ def main() -> int:
     st = load_state()
     # Two slots are scheduled so that whichever one the (heavily delayed) GitHub
     # scheduler delivers inside the session does the work. If the other one turns
-    # up minutes later it would scan all 126 symbols again for the same answer.
+    # up minutes later it would scan all 741 symbols again for the same answer.
     prev = st.get("last_sample")
     if prev and prev.startswith(sample_at[:10]) and not a.status:
         try:

@@ -1,21 +1,28 @@
 """
-Trend monitor for the ONE-MONTH book (11 US symbols).
+Trend monitor for the US FOUR-BAND book (193 symbols).
 
 WHAT THIS BOOK IS
 -----------------
-The 11 symbols whose frozen config passed the pre-registered OOS test under the
-**one-month horizon**: a 15% move only counts as a trend if it is reachable
-within 21 trading bars of the leg's start. It is a SEPARATE book from the
-34-symbol anytime-15% monitor (monitor.py):
+Every US name in the 526-name nge pool that passes at least one of the four band
+gates. A band is a SCORING clock: how much the price has to travel and how many
+trading bars it gets to do it. Each symbol keeps the config it was frozen with -
+the band only decides how that symbol's legs are judged.
 
-    monitor.py            strategy.py            state/state.json
-    us_month_monitor.py   us_month_strategy.py   state/us_month_state.json
+    X   11% first crossed within  1..5  bars   gate >90%
+    M   15% first crossed within  1..15 bars   gate >90%
+    A   15% first crossed within  1..21 bars   gate >80%
+    B   15% first crossed within 22..33 bars   gate >80%
 
-Why separate: different selection criterion (different ground truth), different
-freeze records (reports/batchmy_freeze.json, batchmz_freeze.json), and therefore
-a different watermark. Sharing either file would let a one-month symbol inherit
-an anytime label and vice versa. Every Slack message carries the criterion so a
-reader can never confuse the two.
+The bands are NOT mutually exclusive (427 of the 934 monitored symbols pass more
+than one). Every symbol is watched on the STRONGEST band it passes - X > M > A >
+B - which is what band_profile.py records for it. A fast name is therefore never
+judged on a slow clock, and a slow name is never failed for not being fast.
+
+This file replaces the two US single-criterion books that ran before 2026-11-17
+(the 34-name anywhere-15% book and the 11-name one-month book). File map:
+
+    ashare_band_monitor.py   ashare_band_strategy.py   state/ashare_band_state.json
+    us_band_monitor.py       us_band_strategy.py       state/us_band_state.json
 
 WHAT IT DOES
 ------------
@@ -23,20 +30,22 @@ Once per trading day after the US close:
   1. downloads 5 years of daily bars per symbol,
   2. recomputes the frozen state path from scratch,
   3. finds state transitions on bars newer than the last processed bar,
-  4. posts one Slack DM per transition — labelled against the ONE-MONTH rule —
+  4. posts one Slack DM per transition - labelled on that symbol's band,
   5. advances the per-symbol watermark.
 
-LABELLING (the only real difference from monitor.py)
-----------------------------------------------------
-A leg is judged by its best close inside the first 21 bars, not by where the
-position happened to exit:
+LABELLING
+---------
+A leg is judged by its best close inside the first `win` bars of the leg, where
+`win` is that symbol's band window - not by where the position happened to exit:
 
-    SUCCESS   a ±15% move happened within 21 bars, in the trade's direction
-    FAILURE   a ±15% move happened within 21 bars, against the trade
-    PARTIAL   no ±15% move inside 21 bars (the model held, the move did not come)
+    SUCCESS   the band's move happened inside the window, with the trade
+    FAILURE   the band's move happened inside the window, against the trade
+    PARTIAL   neither happened inside the window (the model held, the move
+              did not come)
 
-A leg that eventually moved 30% over 60 bars is PARTIAL here, because it did not
-qualify as a one-month trend — which is exactly the point of this book.
+An X-band name is asked for 11% inside 5 bars; a B-band name is asked for 15%
+inside 33. Both answers are shown on every message, so a PARTIAL on an X name
+and a PARTIAL on a B name are not read as the same event.
 
 DELIVERY
 --------
@@ -45,10 +54,11 @@ Slack DM via bot token (webhooks cannot open a DM):
 Secrets: SLACK_BOT_TOKEN, SLACK_USER.
 
 USAGE
-  python us_month_monitor.py                # normal run
-  python us_month_monitor.py --dry-run      # print the DMs, post nothing
-  python us_month_monitor.py --backfill 60  # report transitions in the last 60 bars
-  python us_month_monitor.py --status       # show the current state of every symbol
+  python us_band_monitor.py                # normal run
+  python us_band_monitor.py --dry-run      # print the DMs, post nothing
+  python us_band_monitor.py --backfill 60  # report transitions in the last 60 bars
+  python us_band_monitor.py --status       # show the current state of every symbol
+  python us_band_monitor.py --symbols AAPL MSFT   # subset
 """
 from __future__ import annotations
 
@@ -67,8 +77,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import us_month_strategy as strategy  # noqa: E402
+import us_band_strategy as strategy  # noqa: E402
 import earnings                      # noqa: E402
+import band_profile                  # noqa: E402
 
 _REL: dict = {}
 
@@ -81,15 +92,25 @@ def state_of(df, sym):
     return earnings.apply_blackout(path, df["date"].tolist(), _REL.get(sym, []))
 
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                          "state", "us_month_state.json")
+                          "state", "us_band_state.json")
 TOKEN_ENV = "SLACK_BOT_TOKEN"
 USER_ENV = "SLACK_USER"
 DEFAULT_SLACK_USER = "rayhewei@gmail.com"
-MOVE_THRESHOLD = strategy.MOVE_THRESHOLD   # 0.15, unchanged
-HORIZON = strategy.HORIZON                 # 21 trading bars = one month
 MIN_BARS = int(os.environ.get("MONITOR_MIN_BARS", "250"))
 SLACK_API = "https://slack.com/api/"
-BOOK = "ONE-MONTH BOOK"
+BOOK = "US FOUR-BAND"
+
+# Fallback clock when a symbol is missing from band_profile (should not happen:
+# the roster and the profile are generated from the same CSV).
+DEFAULT_BAND = ("A", 0.15, 21)
+
+
+def band_of(sym: str):
+    """(band, threshold, window) - the clock this symbol's legs are judged on."""
+    p = band_profile.get(sym)
+    if not p or "band" not in p:
+        return DEFAULT_BAND
+    return (p["band"], float(p["thr"]), int(p["win"]))
 
 PERMANENT_ERRORS = {
     "invalid_auth", "not_authed", "account_inactive", "token_revoked",
@@ -162,31 +183,38 @@ def save_state(st: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# one-month labelling
+# band labelling
 # ---------------------------------------------------------------------------
-def leg_stats(close: np.ndarray, s: int, t: int, sign: int) -> dict:
-    """Best/worst signed close move inside the first HORIZON bars of the leg."""
-    end = min(t, s + HORIZON)
+def leg_stats(close: np.ndarray, s: int, t: int, sign: int,
+              thr: float, win: int) -> dict:
+    """Best/worst signed close move inside the first `win` bars of the leg.
+
+    `thr` and `win` come from the symbol's watch band, so the same price path can
+    be a SUCCESS for an X-band name (11% in 5 bars) and a PARTIAL for a B-band
+    name (15% in 33 bars). That asymmetry is the whole point of the bands.
+    """
+    end = min(t, s + win)
     seg = close[s:end + 1]
     entry = float(close[s])
     signed = (seg / entry - 1.0) * sign
     best = float(np.nanmax(signed))
     worst = float(np.nanmin(signed))
-    if best >= MOVE_THRESHOLD:
+    if best >= thr:
         label = "SUCCESS"
-    elif -worst >= MOVE_THRESHOLD:
+    elif -worst >= thr:
         label = "FAILURE"
     else:
         label = "PARTIAL"
     return {"mfe": best, "mae": worst, "label": label,
-            "bars_to_15": int(next((i for i, v in enumerate(signed)
-                                    if v >= MOVE_THRESHOLD), -1)),
+            "bars_to_move": int(next((i for i, v in enumerate(signed)
+                                      if v >= thr), -1)),
             "window_bars": int(end - s)}
 
 
 def find_events(df: pd.DataFrame, state: np.ndarray, after_date: str | None,
-                backfill: int | None = None):
+                backfill: int | None = None, clock=DEFAULT_BAND):
     """Transitions on bars strictly after `after_date` (or the last N bars)."""
+    band, thr, win = clock
     dates = df["date"].tolist()
     close = df["close"].to_numpy(float)
     n = len(df)
@@ -218,7 +246,8 @@ def find_events(df: pd.DataFrame, state: np.ndarray, after_date: str | None,
                       date=dates[t], start_date=dates[s],
                       entry_px=entry_px, exit_px=exit_px,
                       move_pct=signed * 100.0, bars=int(t - s),
-                      **{k: v for k, v in leg_stats(close, s, t, sign).items()})
+                      band=band, thr=thr, win=win,
+                      **leg_stats(close, s, t, sign, thr, win))
             ev["mfe_pct"] = ev.pop("mfe") * 100.0
             ev["mae_pct"] = ev.pop("mae") * 100.0
             (opens if started else closes).append(ev)
@@ -229,39 +258,89 @@ def find_events(df: pd.DataFrame, state: np.ndarray, after_date: str | None,
 # ---------------------------------------------------------------------------
 # Slack
 # ---------------------------------------------------------------------------
+CATEGORIES = (
+    ("X", "11% ≤5d"),
+    ("M", "15% ≤15d"),
+    ("A", "15% ≤21d"),
+    ("B", "15% 22–33d"),
+)
+
+
+def fast_slow_lines(sym: str, e: dict) -> str:
+    """The two facts the owner asked every alert to carry: trading days, success rate.
+
+    Trading days is stated twice because they answer different questions:
+      * this leg  - how many bars the labelled leg has actually lasted so far
+                    (day 1 on a START, the full length on an END);
+      * history   - how many bars this stock usually needs to travel 15% / 11%
+                    (medians over its whole ground-truth leg history).
+    Success rate is category-matched: the stock is scored against the clock of
+    each category its moves actually land in (X = 11% within 5 bars,
+    M = 15% within 15, A = 15% within 21, B = 15% in 22-33), so a slow stock is
+    never held to a fast clock. A dash means the category has no OOS sample yet.
+    """
+    p = band_profile.get(sym)
+    if not p:
+        return ""
+    days = f"day {int(e['bars']) + 1} of this leg"
+    if p.get("med15"):
+        days += (f" · history median *{p['med15']} bars* to 15% "
+                 f"(*{p['med11']}* to 11%)")
+    else:
+        days += " · no history median"
+    watch = p.get("band")
+    cats = []
+    for key, lab in CATEGORIES:
+        b = p["bands"].get(key)
+        tag = "★" if key == watch else ""
+        if not b or not b.get("n"):
+            cats.append(f"{tag}{lab} —")
+            continue
+        mark = "✓" if b["pass"] else "✗"
+        cats.append(f"{tag}{lab} {mark} *{b['s']}/{b['n']} = {b['rate'] * 100:.0f}%*")
+    rate = " · ".join(cats)
+    return (f"\n• Watch band: *{watch}* "
+            f"({e['thr'] * 100:.0f}% within {e['win']} bars)\n"
+            f"• Trading days: {days}\n"
+            f"• Success rate (by band, OOS): {rate}")
+
+
 def render(sym: str, e: dict) -> dict:
     cfg = strategy.FROZEN[sym]
     arrow = "🔺" if e["sign"] == 1 else "🔻"
-    head = (f"{arrow} *{sym} — {e['direction']} trend "
+    band, thr_pct, win = e["band"], e["thr"] * 100, e["win"]
+    head = (f"{arrow} *{sym} [{band}] — {e['direction']} trend "
             f"{'STARTED' if e['kind'] == 'START' else 'ENDED'}*  "
-            f"_{BOOK} · one-month 15%_")
+            f"_{BOOK} · {thr_pct:.0f}% in {win} bars_")
 
     if e["kind"] == "START":
         body = (f"• Symbol: *{sym}*\n"
                 f"• Direction: *{e['direction']}*\n"
                 f"• Start date: *{e['start_date']}*\n"
                 f"• Entry price (close): {e['entry_px']:.2f}\n"
-                f"• Watch: ±15% within *{HORIZON} trading bars* "
-                f"of the start bar")
+                f"• Watch: ±{thr_pct:.0f}% within *{win} trading bars* "
+                f"of the start bar (band {band})")
     else:
         if e["label"] == "SUCCESS":
-            verdict = (f"peak {e['mfe_pct']:+.1f}% on bar {e['bars_to_15']} of the "
-                       f"window (≤{HORIZON}) → one-month 15% YES")
+            verdict = (f"peak {e['mfe_pct']:+.1f}% on bar {e['bars_to_move']} of the "
+                       f"window (≤{win}) → {thr_pct:.0f}% in {win} bars YES")
         elif e["label"] == "FAILURE":
             verdict = (f"moved {e['mae_pct']:+.1f}% against inside the window → "
-                       f"one-month 15% AGAINST")
+                       f"{thr_pct:.0f}% AGAINST")
         else:
-            verdict = (f"no ±15% inside {HORIZON} bars (best {e['mfe_pct']:+.1f}%) → "
-                       f"did NOT qualify as a monthly trend")
+            verdict = (f"no ±{thr_pct:.0f}% inside {win} bars (best "
+                       f"{e['mfe_pct']:+.1f}%) → did NOT reach the {band} gate")
         body = (f"• Symbol: *{sym}*\n"
                 f"• Direction: *{e['direction']}*\n"
                 f"• Start date: {e['start_date']}  →  End date: *{e['date']}*\n"
                 f"• Trade at exit: {e['entry_px']:.2f} → {e['exit_px']:.2f} "
                 f"({e['move_pct']:+.2f}% over {e['bars']} bars)\n"
-                f"• One-month test: {verdict}")
+                f"• Band test ({band}): {verdict}")
+    body += fast_slow_lines(sym, e)
 
-    note = (f"• Criterion: *15% price change within one month* "
-            f"({HORIZON} trading bars) — NOT the anytime-15% book")
+    note = (f"• Criterion: *{thr_pct:.0f}% price change in {win} trading bars* "
+            f"(band {band} - the strongest gate this symbol passes) - not a "
+            f"single fixed window")
     if earnings.enabled():
         note += ("\n• Earnings blackout: no new entry on an earnings-release "
                  "bar; entry resumes the next bar (T+1). Open positions are "
@@ -442,9 +521,9 @@ def main():
             continue
         s = state_of(df, sym)
         evs = find_events(df, s, None if a.backfill else wm.get(sym),
-                          backfill=a.backfill)
+                          backfill=a.backfill, clock=band_of(sym))
         print(f"{sym:5s} bars={len(df):5d} last={df['date'].iloc[-1]} "
-              f"state={int(s[-1]):+d} events={len(evs)}")
+              f"band={band_of(sym)[0]} state={int(s[-1]):+d} events={len(evs)}")
         all_ok = True
         for e in evs:
             msg = render(sym, e)

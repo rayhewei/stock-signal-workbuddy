@@ -1,23 +1,29 @@
 """
-Trend monitor for the A-share ONE-MONTH book (57 symbols).
+Trend monitor for the A-share FOUR-BAND book (741 symbols).
 
 WHAT THIS BOOK IS
 -----------------
-The 57 A-share names whose frozen config passed the pre-registered OOS test under
-the **one-month horizon**: a 15% move only counts as a trend if it is reachable
-within 21 trading bars of the leg's start. It is a SEPARATE book from the three
-anytime-15% A-share monitors:
+Every A-share name in the 1,660-name cnb pool that passes at least one of the
+four band gates. A band is a SCORING clock: how much the price has to travel and
+how many trading bars it gets to do it. Each symbol keeps the config it was
+frozen with - the band only decides how that symbol's legs are judged.
 
-    ashare_monitor.py         ashare_strategy.py          state/ashare_state.json
-    ashare2_monitor.py        ashare2_strategy.py         state/ashare2_state.json
-    ashare3_monitor.py        ashare3_strategy.py         state/ashare3_state.json
-    ashare_month_monitor.py   ashare_month_strategy.py    state/ashare_month_state.json
+    X   11% first crossed within  1..5  bars   gate >90%
+    M   15% first crossed within  1..15 bars   gate >90%
+    A   15% first crossed within  1..21 bars   gate >80%
+    B   15% first crossed within 22..33 bars   gate >80%
 
-Why separate: different selection criterion (different ground truth), different
-freeze record (reports/batchcnm_freeze.json), and therefore a different
-watermark. Sharing either file would let a one-month symbol inherit an anytime
-label and vice versa. Every Slack message carries the criterion so a reader can
-never confuse the two books.
+The bands are NOT mutually exclusive (427 of the 934 monitored symbols pass more
+than one). Every symbol is watched on the STRONGEST band it passes - X > M > A >
+B - which is what band_profile.py records for it. A fast name is therefore never
+judged on a slow clock, and a slow name is never failed for not being fast.
+
+This file replaces the six single-criterion books that ran before 2026-11-17
+(the three anywhere-15% A-share books, the one-month book, the 34-name US book
+and the 11-name US one-month book). File map:
+
+    ashare_band_monitor.py   ashare_band_strategy.py   state/ashare_band_state.json
+    us_band_monitor.py       us_band_strategy.py       state/us_band_state.json
 
 WHAT IT DOES
 ------------
@@ -25,7 +31,7 @@ Once per trading day after the Shanghai/Shenzhen close:
   1. downloads the forward-adjusted daily bars per symbol from Tencent,
   2. recomputes the frozen state path from scratch,
   3. finds state transitions on bars newer than that symbol's watermark,
-  4. posts one Slack DM per transition - labelled against the ONE-MONTH rule,
+  4. posts one Slack DM per transition - labelled on that symbol's band,
   5. advances the per-symbol watermark and commits the state file.
 
 WHY THE PATH IS RECOMPUTED FROM SCRATCH
@@ -37,24 +43,25 @@ the path, and hence the start date and entry price of any open trend, is still
 recovered exactly. Only the watermark persists, and it is kept PER SYMBOL so one
 failing fetch cannot swallow another symbol's transition.
 
-LABELLING (the only real difference from ashare3_monitor.py)
------------------------------------------------------------
-A leg is judged by its best close inside the first 21 bars, not by where the
-position happened to exit:
+LABELLING
+---------
+A leg is judged by its best close inside the first `win` bars of the leg, where
+`win` is that symbol's band window - not by where the position happened to exit:
 
-    SUCCESS   a 15% move happened within 21 bars, in the trade's direction
-    FAILURE   a 15% move happened within 21 bars, against the trade
-    PARTIAL   no 15% move inside 21 bars (the model held, the move did not come)
+    SUCCESS   the band's move happened inside the window, with the trade
+    FAILURE   the band's move happened inside the window, against the trade
+    PARTIAL   neither happened inside the window (the model held, the move
+              did not come)
 
-A leg that eventually moved 30% over 60 bars is PARTIAL here, because it did not
-qualify as a one-month trend - which is exactly the point of this book.
+An X-band name is asked for 11% inside 5 bars; a B-band name is asked for 15%
+inside 33. Both answers are shown on every message, so a PARTIAL on an X name
+and a PARTIAL on a B name are not read as the same event.
 
 DATA
 ----
 Tencent fqkline, forward-adjusted (qfq), paginated backwards from today to
-HISTORY_START. Same endpoint, same fallback hosts and same row layout as
-ashare3_monitor.py; see that file's docstring for why two hosts are tried and
-why qfq prices are re-based after an ex-dividend date.
+HISTORY_START, with three fallback hosts because the WAF intermittently answers
+every request with its 501 page.
 
 SLACK - DIRECT MESSAGE
 ----------------------
@@ -64,12 +71,13 @@ Secrets: SLACK_BOT_TOKEN, SLACK_USER (shared with the other jobs).
 
 USAGE
 -----
-  python ashare_month_monitor.py                  # normal run
-  python ashare_month_monitor.py --dry-run        # print the messages, post nothing
-  python ashare_month_monitor.py --backfill 60    # report transitions in the last 60 bars
-  python ashare_month_monitor.py --snapshot       # one DM summarising every symbol
-  python ashare_month_monitor.py --seed           # set watermarks, post nothing
-  python ashare_month_monitor.py --status         # print the current state of every symbol
+  python ashare_band_monitor.py                   # normal run
+  python ashare_band_monitor.py --dry-run         # print the messages, post nothing
+  python ashare_band_monitor.py --backfill 60     # report transitions in the last 60 bars
+  python ashare_band_monitor.py --snapshot        # one DM summarising every symbol
+  python ashare_band_monitor.py --seed            # set watermarks, post nothing
+  python ashare_band_monitor.py --status          # print the current state of every symbol
+  python ashare_band_monitor.py --symbols SH600103 SZ000002   # subset
 """
 from __future__ import annotations
 
@@ -87,19 +95,32 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ashare_month_strategy as strategy  # noqa: E402
+import ashare_band_strategy as strategy  # noqa: E402
 import earnings                          # noqa: E402
+import band_profile                      # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE_PATH = os.path.join(HERE, "state", "ashare_month_state.json")
+STATE_PATH = os.path.join(HERE, "state", "ashare_band_state.json")
 TOKEN_ENV = "SLACK_BOT_TOKEN"
 USER_ENV = "SLACK_USER"
 DEFAULT_SLACK_USER = "rayhewei@gmail.com"
-MOVE_THRESHOLD = strategy.MOVE_THRESHOLD   # 0.15, unchanged
-HORIZON = strategy.HORIZON                 # 21 trading bars = one month
 MIN_BARS = int(os.environ.get("MONITOR_MIN_BARS", "300"))
 SLACK_API = "https://slack.com/api/"
-BOOK = "A股·一个月 A-SHARE ONE-MONTH"
+BOOK = "A股·四档 A-SHARE FOUR-BAND"
+
+# Fallback clock when a symbol is missing from band_profile (should not happen:
+# the roster and the profile are generated from the same CSV). A band is never
+# invented - A (15% / 21 bars) is the tightest of the four that the old standard
+# already used.
+DEFAULT_BAND = ("A", 0.15, 21)
+
+
+def band_of(sym: str):
+    """(band, threshold, window) - the clock this symbol's legs are judged on."""
+    p = band_profile.get(sym)
+    if not p or "band" not in p:
+        return DEFAULT_BAND
+    return (p["band"], float(p["thr"]), int(p["win"]))
 
 # Where the rebuilt history must start, to reproduce the verified path exactly.
 HISTORY_START = os.environ.get("CN_HISTORY_START", "2021-09-30")
@@ -214,31 +235,38 @@ def save_state(st: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# one-month labelling
+# band labelling
 # ---------------------------------------------------------------------------
-def leg_stats(close: np.ndarray, s: int, t: int, sign: int) -> dict:
-    """Best/worst signed close move inside the first HORIZON bars of the leg."""
-    end = min(t, s + HORIZON)
+def leg_stats(close: np.ndarray, s: int, t: int, sign: int,
+              thr: float, win: int) -> dict:
+    """Best/worst signed close move inside the first `win` bars of the leg.
+
+    `thr` and `win` come from the symbol's watch band, so the same price path can
+    be a SUCCESS for an X-band name (11% in 5 bars) and a PARTIAL for a B-band
+    name (15% in 33 bars). That asymmetry is the whole point of the bands.
+    """
+    end = min(t, s + win)
     seg = close[s:end + 1]
     entry = float(close[s])
     signed = (seg / entry - 1.0) * sign
     best = float(np.nanmax(signed))
     worst = float(np.nanmin(signed))
-    if best >= MOVE_THRESHOLD:
+    if best >= thr:
         label = "SUCCESS"
-    elif -worst >= MOVE_THRESHOLD:
+    elif -worst >= thr:
         label = "FAILURE"
     else:
         label = "PARTIAL"
     return {"mfe": best, "mae": worst, "label": label,
-            "bars_to_15": int(next((i for i, v in enumerate(signed)
-                                    if v >= MOVE_THRESHOLD), -1)),
+            "bars_to_move": int(next((i for i, v in enumerate(signed)
+                                      if v >= thr), -1)),
             "window_bars": int(end - s)}
 
 
 def find_events(df: pd.DataFrame, state: np.ndarray, after_date: str | None,
-                backfill: int | None = None):
+                backfill: int | None = None, clock=DEFAULT_BAND):
     """Transitions on bars strictly after `after_date` (or in the last N bars)."""
+    band, thr, win = clock
     dates = df["date"].tolist()
     close = df["close"].to_numpy(float)
     n = len(df)
@@ -266,11 +294,13 @@ def find_events(df: pd.DataFrame, state: np.ndarray, after_date: str | None,
             entry_px, exit_px = float(close[s]), float(close[t])
             raw = exit_px / entry_px - 1.0
             signed = raw if sign == 1 else -raw
+            band, thr, win = clock
             ev = dict(kind="START" if started else "END", direction=word, sign=sign,
                       date=dates[t], start_date=dates[s],
                       entry_px=entry_px, exit_px=exit_px,
                       move_pct=signed * 100.0, bars=int(t - s),
-                      **leg_stats(close, s, t, sign))
+                      band=band, thr=thr, win=win,
+                      **leg_stats(close, s, t, sign, thr, win))
             ev["mfe_pct"] = ev.pop("mfe") * 100.0
             ev["mae_pct"] = ev.pop("mae") * 100.0
             (opens if started else closes).append(ev)
@@ -290,45 +320,94 @@ CN_DIR = {1: "多头 BULLISH", -1: "空头 BEARISH", 0: "中性 NEUTRAL"}
 # ---------------------------------------------------------------------------
 # Slack
 # ---------------------------------------------------------------------------
+CATEGORIES = (
+    ("X", "11% ≤5天/5d"),
+    ("M", "15% ≤15天/15d"),
+    ("A", "15% ≤21天/21d"),
+    ("B", "15% 22–33天/22–33d"),
+)
+
+
+def fast_slow_lines(sym: str, e: dict) -> str:
+    """交易天数 + 成功率 —— 每条告警都必须带的两项。
+
+    交易天数写两遍，因为回答的是两个问题：
+      * 本腿 this leg —— 这条腿到现在实际走了几根（START 是第 1 根，END 是全长）
+      * 历史 history  —— 这只票走出 ±15% / ±11% 通常要几根（全历史真值腿中位数）
+    成功率按档配对计时：X 档 = 11% 在 5 根内，M 档 = 15% 在 15 根内，
+    A 档 = 15% 在 21 根内，B 档 = 22–33 根；慢票不用快钟计时，免得结构性归零。
+    带 ★ 的是这只票的观察档（最强合格档），本腿就是按它计时的。
+    破折号表示该档还没有 OOS 样本。
+    """
+    p = band_profile.get(sym)
+    if not p:
+        return ""
+    days = f"本腿第 {int(e['bars']) + 1} 根 / day {int(e['bars']) + 1} of this leg"
+    if p.get("med15"):
+        days += (f" · 历史中位 *{p['med15']} 根* 走出 15%（*{p['med11']} 根* 走出 11%）"
+                 f" / median {p['med15']} bars to 15%, {p['med11']} to 11%")
+    else:
+        days += " · 无历史中位数 / no history median"
+    watch = p.get("band")
+    cats = []
+    for key, lab in CATEGORIES:
+        b = p["bands"].get(key)
+        tag = "★" if key == watch else ""
+        if not b or not b.get("n"):
+            cats.append(f"{tag}{lab} —")
+            continue
+        mark = "✓" if b["pass"] else "✗"
+        cats.append(f"{tag}{lab} {mark} *{b['s']}/{b['n']} = {b['rate'] * 100:.0f}%*")
+    rate = " · ".join(cats)
+    return (f"\n• 观察档 Watch band: *{watch}* "
+            f"（{e['thr'] * 100:.0f}% 在 {e['win']} 根内 / "
+            f"{e['thr'] * 100:.0f}% within {e['win']} bars）\n"
+            f"• 交易天数 Trading days: {days}\n"
+            f"• 成功率 Success rate（分档 OOS）: {rate}")
+
+
 def render(sym: str, e: dict) -> dict:
     cfg = strategy.FROZEN[sym]
     arrow = "🔺" if e["sign"] == 1 else "🔻"
     zh = "多头" if e["sign"] == 1 else "空头"
-    head = (f"{arrow} *[A股] {label(sym)} — {e['direction']} 趋势"
+    band, thr_pct, win = e["band"], e["thr"] * 100, e["win"]
+    head = (f"{arrow} *[A股] {label(sym)} [{band}档] — {e['direction']} 趋势"
             f"{'启动 STARTED' if e['kind'] == 'START' else '结束 ENDED'}*  "
-            f"_{BOOK} · 一个月内 15%_")
+            f"_{BOOK} · {thr_pct:.0f}% in {win} bars_")
 
     if e["kind"] == "START":
         body = (f"• 标的 Symbol: *{label(sym)}*\n"
                 f"• 方向 Direction: *{e['direction']}*（{zh}）\n"
                 f"• 起始日 Start date: *{e['start_date']}*\n"
                 f"• 入场价 Entry (close, 前复权): {e['entry_px']:.2f}\n"
-                f"• 观察 Watch: ±15% within *{HORIZON} trading bars* "
-                f"of the start bar")
+                f"• 观察 Watch: ±{thr_pct:.0f}% within *{win} trading bars* "
+                f"of the start bar（{band} 档 / band {band}）")
     else:
         if e["label"] == "SUCCESS":
-            verdict = (f"峰值 {e['mfe_pct']:+.1f}%，出现在窗口第 {e['bars_to_15']} 根 "
-                       f"(≤{HORIZON}) → 一个月内 15% 成立 / YES")
+            verdict = (f"峰值 {e['mfe_pct']:+.1f}%，出现在窗口第 {e['bars_to_move']} 根 "
+                       f"(≤{win}) → {thr_pct:.0f}% 在 {win} 根内成立 / YES")
         elif e["label"] == "FAILURE":
-            verdict = (f"窗口内反向 {e['mae_pct']:+.1f}% → 一个月内 15% 反向 / AGAINST")
+            verdict = (f"窗口内反向 {e['mae_pct']:+.1f}% → {thr_pct:.0f}% 反向 / AGAINST")
         else:
-            verdict = (f"21 根内没有 ±15%（最佳 {e['mfe_pct']:+.1f}%）→ "
-                       f"不构成月级趋势 / did NOT qualify as a monthly trend")
+            verdict = (f"{win} 根内没有 ±{thr_pct:.0f}%（最佳 {e['mfe_pct']:+.1f}%）→ "
+                       f"不达 {band} 档 / did NOT reach the {band} gate")
         body = (f"• 标的 Symbol: *{label(sym)}*\n"
                 f"• 方向 Direction: *{e['direction']}*（{zh}）\n"
                 f"• 区间 Span: {e['start_date']} → *{e['date']}*\n"
                 f"• 价格 Entry {e['entry_px']:.2f} → Exit {e['exit_px']:.2f}"
                 f"（{e['move_pct']:+.2f}% / {e['bars']} 根）\n"
-                f"• 一个月检验 One-month test: {verdict}")
+                f"• 分档检验 Band test ({band}): {verdict}")
 
-    note = (f"• 口径 Criterion: *一个月内 15% 价格变动 / 15% price change within "
-            f"one month*（{HORIZON} 个交易日 / {HORIZON} trading bars）— "
-            f"不是不限时间的 15% / NOT the anytime-15% book")
+    body += fast_slow_lines(sym, e)
+
+    note = (f"• 口径 Criterion: *{thr_pct:.0f}% 价格变动 / price change in {win} "
+            f"trading bars*（{band} 档：这只票最強的合格档 / strongest gate it "
+            f"passes）— 不是单一固定窗口 / not a single fixed window")
     if earnings.enabled():
         note += ("\n• 财报静默 Earnings blackout: 财报披露日不新开仓，次日 T+1 恢复 / "
                  "no new entry on the bar that prices a disclosure, entry resumes "
                  "at T+1；老仓不强制平仓 / open positions are NOT force-closed；"
-                 "跨财报的 15% 照样算 / a 15% move spanning earnings still counts")
+                 "跨财报的变动照样算 / a move spanning earnings still counts")
     model = f"• 模型 Model: `{cfg['spec']}` · tier {cfg.get('tier', '-')} · mx-freeze-v1"
     return {"text": f"{head}\n{body}\n{note}\n{model}"}
 
@@ -350,7 +429,7 @@ def slack_call(method: str, token: str, params: dict | None = None,
     429 carries Retry-After and is the one case worth sleeping for.
     """
     headers = {"Authorization": f"Bearer {token}",
-               "User-Agent": "ashare-month-monitor/1.0"}
+               "User-Agent": "ashare-band-monitor/1.0"}
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json; charset=utf-8"
@@ -456,7 +535,8 @@ def current(sym: str, df: pd.DataFrame, s: np.ndarray) -> dict:
     while j > 0 and int(s[j - 1]) == cur:
         j -= 1
     return dict(sym=sym, date=df["date"].iloc[-1], state=cur,
-                since=df["date"].iloc[j], held=int(len(s) - 1 - j))
+                since=df["date"].iloc[j], held=int(len(s) - 1 - j),
+                band=band_of(sym)[0])
 
 
 def snapshot_text(rows: list[dict], data_date: str) -> str:
@@ -464,25 +544,30 @@ def snapshot_text(rows: list[dict], data_date: str) -> str:
     bull = [r for r in rows if r["state"] == 1]
     bear = [r for r in rows if r["state"] == -1]
     flat = [r for r in rows if r["state"] == 0]
-    lines = [f"🇨🇳 *A股·一个月监控启动快照 / A-share one-month snapshot* — "
+    cnt = {}
+    for r in rows:
+        b = r.get("band", "?")
+        cnt[b] = cnt.get(b, 0) + 1
+    lines = [f"🇨🇳 *A股·四档监控启动快照 / A-share four-band snapshot* — "
              f"data date *{data_date}*",
              f"{len(rows)} symbols monitored · "
              f"{len(bull)} 多头 bullish · {len(bear)} 空头 bearish · "
-             f"{len(flat)} 中性 neutral", ""]
+             f"{len(flat)} 中性 neutral",
+             "分档 bands: " + " · ".join(f"{k} {cnt[k]}" for k in sorted(cnt)), ""]
     for title, grp in (("多头 BULLISH", bull), ("空头 BEARISH", bear),
                        ("中性 NEUTRAL", flat)):
         if not grp:
             continue
         lines.append(f"*{title}*")
         for r in sorted(grp, key=lambda x: x["sym"]):
-            lines.append(f"• {label(r['sym'])}  since {r['since']} "
-                         f"({r['held']} bars)  `{strategy.FROZEN[r['sym']]['spec']}`")
+            lines.append(f"• {label(r['sym'])} [{r.get('band', '?')}]  "
+                         f"since {r['since']} ({r['held']} bars)  "
+                         f"`{strategy.FROZEN[r['sym']]['spec']}`")
         lines.append("")
-    lines.append(f"_口径：一个月内 15%（{HORIZON} 个交易日）。"
-                 f"之后只推送状态变化，每次启动/结束一条 DM。_\n"
-                 f"_Criterion: 15% price change within one month "
-                 f"({HORIZON} trading bars). Only state CHANGES are pushed from "
-                 f"now on._")
+    lines.append(f"_口径：四档（X 11%/5根、M 15%/15根、A 15%/21根、B 15%/22–33根），"
+                 f"每只按它最强的合格档计时。之后只推送状态变化，每次启动/结束一条 DM。_\n"
+                 f"_Criterion: four bands, each symbol judged on the strongest gate it "
+                 f"passes. Only state CHANGES are pushed from now on._")
     return "\n".join(lines)
 
 
@@ -603,9 +688,9 @@ def main() -> int:
     advanced = False
     for sym, (df, s) in data.items():
         evs = find_events(df, s, None if a.backfill else wm.get(sym),
-                          backfill=a.backfill)
+                          backfill=a.backfill, clock=band_of(sym))
         print(f"{sym:9s} bars={len(df):5d} last={df['date'].iloc[-1]} "
-              f"state={int(s[-1]):+d} events={len(evs)}")
+              f"band={band_of(sym)[0]} state={int(s[-1]):+d} events={len(evs)}")
         all_ok = True
         for e in evs:
             msg = render(sym, e)
