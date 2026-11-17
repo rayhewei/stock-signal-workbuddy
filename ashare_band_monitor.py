@@ -540,7 +540,12 @@ def current(sym: str, df: pd.DataFrame, s: np.ndarray) -> dict:
 
 
 def snapshot_text(rows: list[dict], data_date: str) -> str:
-    """One DM summarising what every symbol is doing right now."""
+    """One DM summarising what every symbol is doing right now.
+
+    741 symbols do not fit in one Slack message, so the neutral list is dropped
+    first and the remainder is truncated at the line boundary: a snapshot is a
+    starting point, `--status` is the full table.
+    """
     bull = [r for r in rows if r["state"] == 1]
     bear = [r for r in rows if r["state"] == -1]
     flat = [r for r in rows if r["state"] == 0]
@@ -548,27 +553,50 @@ def snapshot_text(rows: list[dict], data_date: str) -> str:
     for r in rows:
         b = r.get("band", "?")
         cnt[b] = cnt.get(b, 0) + 1
-    lines = [f"🇨🇳 *A股·四档监控启动快照 / A-share four-band snapshot* — "
-             f"data date *{data_date}*",
-             f"{len(rows)} symbols monitored · "
-             f"{len(bull)} 多头 bullish · {len(bear)} 空头 bearish · "
-             f"{len(flat)} 中性 neutral",
-             "分档 bands: " + " · ".join(f"{k} {cnt[k]}" for k in sorted(cnt)), ""]
-    for title, grp in (("多头 BULLISH", bull), ("空头 BEARISH", bear),
-                       ("中性 NEUTRAL", flat)):
-        if not grp:
-            continue
-        lines.append(f"*{title}*")
+    head = [f"🇨🇳 *A股·四档监控启动快照 / A-share four-band snapshot* — "
+            f"data date *{data_date}*",
+            f"{len(rows)} symbols monitored · "
+            f"{len(bull)} 多头 bullish · {len(bear)} 空头 bearish · "
+            f"{len(flat)} 中性 neutral",
+            "分档 bands: " + " · ".join(f"{k} {cnt[k]}" for k in sorted(cnt)), ""]
+
+    def section(title: str, grp: list) -> list:
+        out = [f"*{title}*"]
         for r in sorted(grp, key=lambda x: x["sym"]):
-            lines.append(f"• {label(r['sym'])} [{r.get('band', '?')}]  "
-                         f"since {r['since']} ({r['held']} bars)  "
-                         f"`{strategy.FROZEN[r['sym']]['spec']}`")
-        lines.append("")
-    lines.append(f"_口径：四档（X 11%/5根、M 15%/15根、A 15%/21根、B 15%/22–33根），"
-                 f"每只按它最强的合格档计时。之后只推送状态变化，每次启动/结束一条 DM。_\n"
-                 f"_Criterion: four bands, each symbol judged on the strongest gate it "
-                 f"passes. Only state CHANGES are pushed from now on._")
-    return "\n".join(lines)
+            out.append(f"• {label(r['sym'])} [{r.get('band', '?')}]  "
+                       f"since {r['since']} ({r['held']} bars)  "
+                       f"`{strategy.FROZEN[r['sym']]['spec']}`")
+        out.append("")
+        return out
+
+    foot = [f"_口径：四档（X 11%/5根、M 15%/15根、A 15%/21根、B 15%/22–33根），"
+            f"每只按它最强的合格档计时。之后只推送状态变化，每次启动/结束一条 DM。_\n"
+            f"_Criterion: four bands, each symbol judged on the strongest gate it "
+            f"passes. Only state CHANGES are pushed from now on._"]
+
+    groups = [("多头 BULLISH", bull), ("空头 BEARISH", bear),
+              ("中性 NEUTRAL", flat)]
+    # small books can list everything; a 741-name book cannot, so it saves the
+    # neutral list for last (and usually drops it)
+    order = (True, False) if len(rows) <= 200 else (False, True)
+    for keep_neutral in order:
+        use = [g for g in groups if keep_neutral or g[1] is not flat]
+        body = []
+        for title, grp in use:
+            if grp:
+                body += section(title, grp)
+        text = "\n".join(head + body + foot)
+        if len(text) <= 34000:
+            return text
+
+    body = []
+    for title, grp in (("多头 BULLISH", bull), ("空头 BEARISH", bear)):
+        if grp:
+            body += section(title, grp)
+    text = "\n".join(head + body + foot)
+    cut = text[:33500]
+    cut = cut[:cut.rfind("\n")]
+    return cut + f"\n… truncated, {len(rows)} symbols in total - run --status for the full table"
 
 
 # ---------------------------------------------------------------------------
