@@ -80,6 +80,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import us_band_strategy as strategy  # noqa: E402
 import earnings                      # noqa: E402
 import band_profile                  # noqa: E402
+from band_lines import expected_end_text  # noqa: E402
 import ctx                           # noqa: E402
 
 _REL: dict = {}
@@ -320,8 +321,11 @@ def fast_slow_lines(sym: str, e: dict) -> str:
         mark = "✓" if b["pass"] else "✗"
         cats.append(f"{tag}{lab} {mark} *{b['s']}/{b['n']} = {b['rate'] * 100:.0f}%*")
     rate = " · ".join(cats)
+    etd = expected_end_text(e["start_date"], e["win"], p.get("med15"),
+                            e["kind"], e.get("date"), int(e.get("bars") or 0), watch)
     return (f"\n• Category: *{watch}* "
             f"({e['thr'] * 100:.0f}% within {e['win']} bars)\n"
+            f"• Expected trend end date: {etd}\n"
             f"• Trading days: {days}\n"
             f"• Success rate (by band, OOS): {rate}")
 

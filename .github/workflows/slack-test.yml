@@ -10,6 +10,10 @@ on:
         description: 'extra note to append (optional)'
         required: false
         default: ''
+      sample:
+        description: 'also render a real alert sample in the new format (true/false)'
+        required: false
+        default: 'true'
 jobs:
   send:
     runs-on: ubuntu-latest
@@ -18,11 +22,29 @@ jobs:
       group: slack-test
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+      - name: render alert sample
+        if: ${{ github.event.inputs.sample != 'false' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > /tmp/sample.txt
+          import sys
+          sys.path.insert(0, "stock-signal-workbuddy")
+          import band_lines as b
+          e = dict(kind="START", direction="BULLISH", sign=1,
+                   start_date="2026-11-16", date="2026-11-17", bars=0)
+          print("🔺 *[sample · format check] ADP — BULLISH trend STARTED*")
+          print("• Symbol: *ADP*")
+          print("• Trend type: *BULLISH*")
+          print(b.trend_context("ADP", e))
+          PY
+          cat /tmp/sample.txt
       - name: send test DM
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           SLACK_USER: ${{ secrets.SLACK_USER }}
           EXTRA_TEXT: ${{ github.event.inputs.text }}
+          SAMPLE_FILE: /tmp/sample.txt
         run: |
           set -euo pipefail
           cat > /tmp/slack_test.py <<'EOF'
@@ -62,12 +84,19 @@ jobs:
 
           now = datetime.now(timezone(timedelta(hours=8)))
           extra = os.environ.get("EXTRA_TEXT", "").strip()
+          sample_path = os.environ.get("SAMPLE_FILE", "")
+          sample = ""
+          if sample_path and os.path.exists(sample_path):
+              body = open(sample_path, encoding="utf-8").read().strip()
+              if body:
+                  sample = "\n\n*—— 新格式样例 / live render of an alert ——*\n" + body
           text = (
               ":white_check_mark: *Slack 测试消息 (slack-test workflow)*\n"
               f"• 时间: {now.strftime('%Y-%m-%d %H:%M:%S')} CST\n"
               "• 通道验证: users.lookupByEmail / conversations.open / chat.postMessage 全部 OK\n"
               "• 监控链路: 947 只四档日级 + 盘中(收盘前1h) + 美股盘后(收盘后1h) 告警均使用此 DM 通道"
               + (f"\n• 备注: {extra}" if extra else "")
+              + sample
           )
           call("chat.postMessage", body={"channel": dm, "text": text, "mrkdwn": True})
           print("test DM posted OK")
