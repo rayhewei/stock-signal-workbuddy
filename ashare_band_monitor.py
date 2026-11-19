@@ -61,7 +61,8 @@ DATA
 ----
 Tencent fqkline, forward-adjusted (qfq), paginated backwards from today to
 HISTORY_START, with three fallback hosts because the WAF intermittently answers
-every request with its 501 page.
+every request with its 501 page. The same-day bar is trimmed until the 15:00
+CST close has passed, so no watermark is ever parked on an unclosed bar.
 
 SLACK - DIRECT MESSAGE
 ----------------------
@@ -90,6 +91,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -151,6 +153,21 @@ def band_of(sym: str):
 
 # Where the rebuilt history must start, to reproduce the verified path exactly.
 HISTORY_START = os.environ.get("CN_HISTORY_START", "2021-09-30")
+
+# Tencent starts serving a same-day bar long BEFORE the 15:00 CST close (a
+# pre-open or intraday snapshot with a real-looking OHLCV, not a zero-volume
+# placeholder). Its close is not final. If the monitor scores that bar and
+# parks its watermark on it, the real closing bar is never scanned on the next
+# run (`after_date` skips it) and that day's transitions are silently lost.
+# On 2026-11-19 a pre-open run seeded 338 watermarks onto the unclosed
+# 2026-11-19 bar and even posted 2 DMs scored on intraday prices. So the feed
+# is trimmed by wall-clock time before anything else sees it:
+#   * a bar dated AFTER today (CST) is never trusted, and
+#   * a bar dated TODAY is dropped until 15:00 CST close + 30 min of slack for
+#     the feed to settle (a slightly late real bar is harmless - it is simply
+#     picked up on the next run; a premature one causes a permanent miss).
+CN_TZ = timezone(timedelta(hours=8))          # Shanghai/Shenzhen, no DST
+CN_CLOSE_MIN = 15 * 60 + 30                   # 15:30 CST
 PAGE_SIZE = 640
 MAX_PAGES = 10
 
@@ -205,8 +222,43 @@ def _one_page(q: str, end: str, tries: int = 3):
     raise RuntimeError(str(last))
 
 
-def fetch(sym: str) -> pd.DataFrame:
-    """Full forward-adjusted daily history from HISTORY_START to today."""
+def _drop_unclosed_bar(df: pd.DataFrame, now=None) -> pd.DataFrame:
+    """Drop bars that are not final yet (see CN_CLOSE_MIN above).
+
+    `now` is an optional datetime, injectable so this rule is unit-testable at
+    any wall-clock time. A UTC-aware datetime is converted to Beijing time; a
+    naive one is interpreted as Beijing time. Dates are ISO ``YYYY-MM-DD``
+    strings, so lexicographic comparison is chronological.
+    """
+    if now is None:
+        now = datetime.now(CN_TZ)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=CN_TZ)
+    else:
+        now = now.astimezone(CN_TZ)
+    today = now.strftime("%Y-%m-%d")
+    closed = (now.hour * 60 + now.minute) >= CN_CLOSE_MIN
+
+    def keep(d: str) -> bool:
+        if d > today:                       # future-dated bar: never trust
+            return False
+        if d == today and not closed:       # today's bar before the close
+            return False
+        return True
+
+    mask = df["date"].map(keep)
+    if bool(mask.all()):
+        return df
+    return df.loc[mask].reset_index(drop=True)
+
+
+def fetch(sym: str, now=None) -> pd.DataFrame:
+    """Full forward-adjusted daily history up to the last CLOSED bar.
+
+    `now` is forwarded to _drop_unclosed_bar() for tests; production leaves it
+    None (real Beijing wall clock). ctx.cn_frame(fetch) calls us positionally
+    with just the symbol, which stays valid.
+    """
     q = qsym(sym)
     merged = {}
     end = ""
@@ -237,7 +289,10 @@ def fetch(sym: str) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     for col in ("open", "high", "low", "close", "volume"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
-    return df.reset_index(drop=True)
+    # Trim the not-yet-final same-day bar BEFORE any scoring, watermark or
+    # context frame sees it. ctx.cn_frame() calls this same fetch(), so the
+    # index calendar and the per-symbol calendars stay aligned.
+    return _drop_unclosed_bar(df.reset_index(drop=True), now)
 
 
 # ---------------------------------------------------------------------------
