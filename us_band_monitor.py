@@ -247,7 +247,16 @@ def find_events(df: pd.DataFrame, state: np.ndarray, after_date: str | None,
         lo = next((i for i, d in enumerate(dates) if d > after_date), n)
         lo = max(1, lo)
     else:
-        lo = n
+        # First run (no watermark yet): do NOT silently swallow the newest bar.
+        # The deployment seeds every symbol's watermark on its first pass, so
+        # `lo = n` used to skip the very bar that carries the current trend
+        # transition - e.g. TWLO's 2026-11-17 BEARISH START was never alerted:
+        # the watermark was already parked on 11-17 by the time the flip was
+        # confirmed, and every later run only scanned bars strictly after it.
+        # Examining the final bar exactly once is safe: the watermark is still
+        # advanced to that same bar, so the next run scans only newer bars and
+        # the event cannot be posted twice.
+        lo = max(1, n - 1)
 
     events = []
     for t in range(lo, n):
@@ -568,6 +577,13 @@ def main():
                 wm[sym] = d
                 advanced = True
             else:
+                if wm.get(sym) is None:
+                    # A failed first run must not leave an empty watermark: the
+                    # next pass would score only the NEW final bar and lose this
+                    # one's transition forever. Park at the penultimate bar so
+                    # the same final bar is re-examined (and retried) next run.
+                    wm[sym] = str(df["date"].iloc[-2])
+                    advanced = True
                 print(f"  !! {sym}: one or more posts failed — watermark held at "
                       f"{wm.get(sym)}, the transition will be retried next run")
 
