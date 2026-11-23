@@ -80,7 +80,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import us_band_strategy as strategy  # noqa: E402
 import earnings                      # noqa: E402
 import band_profile                  # noqa: E402
-from band_lines import expected_end_text  # noqa: E402
+from band_lines import expected_end_text, target_price_line  # noqa: E402
 import ctx                           # noqa: E402
 
 _REL: dict = {}
@@ -352,6 +352,7 @@ def render(sym: str, e: dict) -> dict:
                 f"• Trend type: *{e['direction']}*\n"
                 f"• Start date: *{e['start_date']}*\n"
                 f"• Entry price (close): {e['entry_px']:.2f}\n"
+                f"{target_price_line(e['entry_px'], e['thr'], e['sign'], band, win)}\n"
                 f"• Watch: ±{thr_pct:.0f}% within *{win} trading bars* "
                 f"of the start bar (band {band})")
     else:

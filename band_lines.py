@@ -5,8 +5,8 @@ words, on all three channels (intraday heads-up, after-hours re-check,
 authoritative post-close monitor):
 
     stock symbol · trend type (BULLISH / BEARISH) · trend start date ·
-    expected trend end date · category (watch band) · number of trading days ·
-    success rate
+    target price · expected trend end date · category (watch band) ·
+    number of trading days · success rate
 
 The first two are printed by each job's own render(). This module carries the
 rest. It mirrors fast_slow_lines() of the band monitors (the wording is
@@ -87,6 +87,53 @@ def expected_end_text(start, win=None, med=None, kind: str = "START",
     return "— (no window in band profile)"
 
 
+# ---------------------------------------------------------------------------
+# Target price (2026-11-23)
+#
+# The watch band is literally a gate "thr% price change within `win` bars",
+# scored by leg_stats() as `signed = (close/entry - 1) * sign >= thr`. So the
+# price at which that gate is met is EXACTLY:
+#
+#     target = entry_px * (1 + sign * thr)
+#
+# `entry_px` is the CLOSED start-bar price (already in every alert event), and
+# `thr` is the FROZEN band threshold (0.11 for X, 0.15 for M/A/B). This uses
+# no future data, no new fetch, no re-scoring: it is strictly causal and is
+# the same number the OOS gate compares against. It is a GATE price, not a
+# price forecast - reaching it is what labels the leg SUCCESS.
+#
+# This is the ONE implementation: all five alert jobs call target_price_line()
+# and the dashboard feed (src/_dash_newtrends.py) imports target_price(), so
+# the DM and the page can never drift apart (same idea as _add_bars for the
+# expected end date).
+# ---------------------------------------------------------------------------
+def target_price(entry_px: float, thr: float, sign: int) -> float:
+    """Gate price from the closed start-bar close and the frozen band thr.
+
+    sign = +1 for BULLISH, -1 for BEARISH. Returns a float; callers format it.
+    """
+    return float(entry_px) * (1.0 + (1 if int(sign) > 0 else -1) * float(thr))
+
+
+def target_price_line(entry_px: float, thr: float, sign: int,
+                      band: str | None = None, win: int | None = None) -> str:
+    """One Slack bullet line: '• Target price: *123.45* (+11% / band X)'.
+
+    Kept ASCII-parseable (`Target price: *N*` and `entry *N*`) so the
+    dashboard feed can read the SAME number back out of the Actions logs.
+    """
+    tp = target_price(entry_px, thr, sign)
+    arrow = "+" if int(sign) > 0 else "−"
+    pct = float(thr) * 100.0
+    tail = ""
+    if band:
+        tail = f" · band *{band}*"
+        if win:
+            tail += f" · within *{int(win)}* bars"
+    return (f"• Target price: *{tp:.2f}*  ({arrow}{pct:.0f}% gate from "
+            f"entry *{float(entry_px):.2f}*{tail})")
+
+
 def trend_context(sym: str, e: dict) -> str:
     """Start date · expected end date · category · trading days · success rate.
 
@@ -103,6 +150,14 @@ def trend_context(sym: str, e: dict) -> str:
     else:
         date_line = (f"• Trend start date: {e['start_date']} → ended "
                      f"*{e['date']}*")
+
+    # ---- target price (START only) ----------------------------------------
+    # Strictly causal: entry_px is the CLOSED start-bar price, thr is the
+    # FROZEN band gate. An END event has no forward gate to quote.
+    target_line = None
+    if e["kind"] == "START" and e.get("entry_px") and p.get("thr"):
+        target_line = target_price_line(e["entry_px"], p["thr"],
+                                        e.get("sign", 1), watch, win)
 
     # ---- expected end date ------------------------------------------------
     etd = "• Expected trend end date: " + expected_end_text(
@@ -149,4 +204,8 @@ def trend_context(sym: str, e: dict) -> str:
                     f"= {b['rate'] * 100:.0f}%*")
     rate_line = "• Success rate (by band, OOS): " + " · ".join(cats)
 
-    return "\n".join([date_line, etd, cat_line, days_line, rate_line])
+    lines = [date_line]
+    if target_line:
+        lines.append(target_line)
+    lines += [etd, cat_line, days_line, rate_line]
+    return "\n".join(lines)
