@@ -86,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           ARGS=()
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS+=(--dry-run)
           fi
           if [ "${{ github.event.inputs.any_time }}" = "true" ]; then
