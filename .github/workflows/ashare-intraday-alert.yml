@@ -23,9 +23,11 @@ name: ashare-intraday-alert
 # inside the session first does the work, and the other becomes a cheap no-op
 # guarded by per-(symbol, date, state) keys in the state file.
 on:
-  schedule:
-    # 01:30 and 03:30 UTC = 09:30 and 11:30 CST
-    - cron: '30 1,3 * * 1-5'
+  # Scheduled Slack alerts disabled 2026-12-31 (user request: stop Slack messages).
+  # Uncomment the schedule block below to re-enable.
+  # schedule:
+  #   # 01:30 and 03:30 UTC = 09:30 and 11:30 CST
+  #   - cron: '30 1,3 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:

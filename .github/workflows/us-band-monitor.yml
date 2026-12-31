@@ -24,8 +24,10 @@ name: us-band-monitor
 # -------
 # 193 symbols, one 5-year chart request each: budget 5-15 min, timeout is 90.
 on:
-  schedule:
-    - cron: '30 0 * * 2-6'
+  # Scheduled Slack alerts disabled 2026-12-31 (user request: stop Slack messages).
+  # Uncomment the schedule block below to re-enable.
+  # schedule:
+  #   - cron: '30 0 * * 2-6'
   workflow_dispatch:
     inputs:
       mode:

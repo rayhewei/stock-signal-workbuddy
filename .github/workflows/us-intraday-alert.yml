@@ -35,10 +35,12 @@ name: us-intraday-alert
 # us_intraday_alert.py for the trade-off, and for the workflow_dispatch route to
 # a guaranteed 15:00 ET sample.
 on:
-  schedule:
-    - cron: '0 15 * * 1-5'
-    - cron: '30 16 * * 1-5'
-    - cron: '0 18 * * 1-5'
+  # Scheduled Slack alerts disabled 2026-12-31 (user request: stop Slack messages).
+  # Uncomment the schedule block below to re-enable.
+  # schedule:
+  #   - cron: '0 15 * * 1-5'
+  #   - cron: '30 16 * * 1-5'
+  #   - cron: '0 18 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:

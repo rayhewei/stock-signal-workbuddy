@@ -35,9 +35,11 @@ name: ashare-band-monitor
 # 741 symbols, sequential Tencent fetches (the endpoint punishes bursts), full
 # feature rebuild per symbol: budget 30-60 min, timeout is 180.
 on:
-  schedule:
-    - cron: '0 16 * * 1-5'
-    - cron: '0 19 * * 1-5'
+  # Scheduled Slack alerts disabled 2026-12-31 (user request: stop Slack messages).
+  # Uncomment the schedule block below to re-enable.
+  # schedule:
+  #   - cron: '0 16 * * 1-5'
+  #   - cron: '0 19 * * 1-5'
   workflow_dispatch:
     inputs:
       mode:

@@ -29,10 +29,12 @@ name: us-afterhours-alert
 # json make the other slots cheap no-ops. A day where every slot misses
 # produces no after-hours DM - degraded, not wrong.
 on:
-  schedule:
-    - cron: '0 19 * * 2-6'
-    - cron: '0 21 * * 2-6'
-    - cron: '30 22 * * 2-6'
+  # Scheduled Slack alerts disabled 2026-12-31 (user request: stop Slack messages).
+  # Uncomment the schedule block below to re-enable.
+  # schedule:
+  #   - cron: '0 19 * * 2-6'
+  #   - cron: '0 21 * * 2-6'
+  #   - cron: '30 22 * * 2-6'
   workflow_dispatch:
     inputs:
       dry_run:
